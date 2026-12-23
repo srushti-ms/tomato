@@ -6,7 +6,7 @@ Java 21 and Maven are required. Development connects to Neon PostgreSQL and Upst
 
 1. In the [Neon console](https://console.neon.tech/), select a development project, branch and database. Open **Connect** and copy the direct connection details. Use a role with permission to create the application tables and PostGIS extension. See [Neon connection guidance](https://neon.com/docs/connect/connect-from-any-app).
 2. Convert the Neon connection string to a JDBC URL with the host, port if supplied, and database name. Put the username and password in separate variables. Use TLS with certificate and hostname verification. For example, `jdbc:postgresql://HOST/DATABASE?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory` uses the JVM trust store. See [pgJDBC SSL configuration](https://jdbc.postgresql.org/documentation/use/#connection-parameters).
-3. In the [Upstash console](https://console.upstash.com/), select a development Redis database and open **Connect â†’ TCP**. Copy the TLS connection URL beginning with `rediss://`. Use the TCP credentials and endpoint. URL-encode special characters in the username or password if needed. See [Upstash client guidance](https://upstash.com/docs/redis/howto/connect-client).
+3. In the [Upstash console](https://console.upstash.com/), select a development Redis database and open **Connect Ã¢â€ â€™ TCP**. Copy the TLS connection URL beginning with `rediss://`. Use the TCP credentials and endpoint. URL-encode special characters in the username or password if needed. See [Upstash client guidance](https://upstash.com/docs/redis/howto/connect-client).
 
 Use a separate development branch/database and Redis instance when possible. Keep credentials out of source control and logs.
 
@@ -104,8 +104,42 @@ Place an order with `POST /api/orders` and an optional `Idempotency-Key` header.
 
 Prices and names are captured from the server at placement. Use `GET /api/orders/{id}` for details and `GET /api/orders?page=0&size=20` for history. Customers see their own orders, restaurants see their own restaurant's orders, and admins can see all orders.
 
-Use `POST /api/orders/{id}/status` with a body such as `{"status":"READY"}`. Transitions follow PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED. Customers can cancel while PLACED. Admins can perform valid transitions, including cancellation before pickup. Each transition records the actor and timestamp.
+Use `POST /api/orders/{id}/status` with a body such as `{"status":"READY"}`. Transitions follow PLACED â†’ ACCEPTED â†’ READY â†’ PICKED_UP â†’ DELIVERED. Customers can cancel while PLACED. Admins can perform valid transitions, including cancellation before pickup. Each transition records the actor and timestamp.
 
-The default payment verifier rejects acceptance until a trusted payment integration confirms payment. Rider access and transitions remain blocked until an assignment verifier is implemented. Admins cannot bypass the payment check.
+The payment verifier requires a confirmed payment before acceptance. Rider access and transitions remain blocked until an assignment verifier is implemented. Admins cannot bypass the payment check.
 
 Swagger is available at `/docs`. The integration profile `mvn -Pintegration verify` runs the menu and order integration tests against isolated Testcontainers and requires Docker.
+
+## Phase 4 mock payments
+
+Set `PAYMENT_WEBHOOK_SECRET` in the process environment before starting the application. Use a strong random secret and keep it out of source control. The webhook returns 503 when the secret is unset. Swagger is available at `/docs`.
+
+A customer initiates payment for their own placed order with `POST /api/orders/{id}/payment` and a Bearer JWT. No request body is needed. Repeating initiation while pending returns the same mock reference. The response contains the amount in minor units, so an order total of 5.00 corresponds to 500. This mock supports one payment attempt per order. A failed attempt requires placing a new order.
+
+The provider sends `POST /api/payments/webhook` with JSON and an `X-Signature` header. The header is `t=<unix_timestamp>,v1=<hex_hmac_sha256>`. Sign the timestamp, a period and the exact UTF-8 request bytes with HMAC-SHA256 using `PAYMENT_WEBHOOK_SECRET`. The event type is `payment.succeeded` or `payment.failed`.
+
+```json
+{"id":"evt_unique","type":"payment.succeeded","data":{"order_id":"ORDER_UUID","amount":500}}
+```
+
+For example, this Python script signs and sends a request using the configured environment variable. Replace the order ID and amount with the initiated order's values.
+
+```python
+import hashlib, hmac, json, os, time, urllib.request
+
+payload = {"id": "evt_unique", "type": "payment.succeeded",
+           "data": {"order_id": "ORDER_UUID", "amount": 500}}
+body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+timestamp = str(int(time.time()))
+signature = hmac.new(os.environ["PAYMENT_WEBHOOK_SECRET"].encode(),
+                     timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+request = urllib.request.Request("http://localhost:8080/api/payments/webhook",
+    data=body, headers={"Content-Type": "application/json",
+                       "X-Signature": f"t={timestamp},v1={signature}"}, method="POST")
+with urllib.request.urlopen(request) as response:
+    print(response.status)
+```
+
+Webhooks require a pending payment and the server-calculated order amount. Event IDs are stored transactionally. Identical deliveries are acknowledged without repeating updates, and reused IDs with different payloads are rejected. A later event cannot reverse a paid order. Restaurants can accept only paid orders. Order status transitions remain unchanged. The mock signature format has no timestamp expiry, so production providers should add replay-window enforcement alongside event deduplication.
+
+Flyway V4 adds the order payment state and the payment and webhook event tables. Existing orders start as UNPAID. Review pending migrations before starting against the development branch. The integration profile uses isolated PostGIS and Redis containers and requires Docker.

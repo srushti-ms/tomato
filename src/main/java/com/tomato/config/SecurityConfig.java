@@ -18,7 +18,7 @@ public class SecurityConfig {
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .exceptionHandling(e -> e.authenticationEntryPoint(errors).accessDeniedHandler(errors))
             .authorizeHttpRequests(r -> r
-                .requestMatchers(HttpMethod.POST,"/api/auth/register","/api/auth/login").permitAll()
+                .requestMatchers(HttpMethod.POST,"/api/auth/register","/api/auth/login","/api/payments/webhook").permitAll()
                 .requestMatchers("/docs","/docs/**","/swagger-ui/**","/v3/api-docs","/v3/api-docs/**","/actuator/health").permitAll()
                 .anyRequest().authenticated())
             .addFilterBefore(new JwtAuthenticationFilter(jwt,errors), UsernamePasswordAuthenticationFilter.class).build();

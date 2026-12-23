@@ -45,6 +45,8 @@ springdoc:
   swagger-ui:
     path: /docs
 tomato:
+  payment:
+    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:}
   jwt:
     secret: ${JWT_SECRET:}
     expiration: ${JWT_EXPIRATION:1h}

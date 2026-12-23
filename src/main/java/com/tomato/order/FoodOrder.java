@@ -1,6 +1,7 @@
 package com.tomato.order;
 
 import com.tomato.food.MenuItem;
+import com.tomato.payment.OrderPaymentStatus;
 import com.tomato.user.*;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
@@ -15,6 +16,8 @@ public class FoodOrder extends OrderRecord {
     @ManyToOne(fetch=FetchType.LAZY, optional=false)
     @JoinColumn(name="restaurant_id", nullable=false) private RestaurantProfile restaurant;
     @Enumerated(EnumType.STRING) @Column(nullable=false, length=20) private OrderStatus status;
+    @Enumerated(EnumType.STRING) @Column(name="payment_status", nullable=false, length=20)
+    private OrderPaymentStatus paymentStatus=OrderPaymentStatus.UNPAID;
     @Column(nullable=false, precision=16, scale=2) private BigDecimal total;
     @OneToMany(mappedBy="order", cascade=CascadeType.ALL)
     @OrderBy("id ASC") private List<OrderItem> items = new ArrayList<>();
@@ -36,6 +39,19 @@ public class FoodOrder extends OrderRecord {
     public User getCustomer() { return customer; }
     public RestaurantProfile getRestaurant() { return restaurant; }
     public OrderStatus getStatus() { return status; }
+    public OrderPaymentStatus getPaymentStatus() { return paymentStatus; }
+    public void markPaymentPending() {
+        if (paymentStatus != OrderPaymentStatus.UNPAID) throw new IllegalStateException("Invalid payment transition");
+        paymentStatus=OrderPaymentStatus.PENDING;
+    }
+    public void markPaymentPaid() {
+        if (paymentStatus != OrderPaymentStatus.PENDING) throw new IllegalStateException("Invalid payment transition");
+        paymentStatus=OrderPaymentStatus.PAID;
+    }
+    public void markPaymentFailed() {
+        if (paymentStatus != OrderPaymentStatus.PENDING) throw new IllegalStateException("Invalid payment transition");
+        paymentStatus=OrderPaymentStatus.FAILED;
+    }
     public BigDecimal getTotal() { return total; }
     public List<OrderItem> getItems() { return items; }
     public List<OrderStatusHistory> getHistory() { return history; }

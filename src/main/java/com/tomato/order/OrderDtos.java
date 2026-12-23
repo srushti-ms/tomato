@@ -1,6 +1,7 @@
 package com.tomato.order;
 
 import com.tomato.user.Role;
+import com.tomato.payment.OrderPaymentStatus;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
@@ -17,12 +18,12 @@ public final class OrderDtos {
     public record LineResponse(UUID menuItemId, String name, BigDecimal unitPrice, int quantity) {}
     public record HistoryResponse(OrderStatus previousStatus, OrderStatus status, UUID actorId, Role actorRole, Instant timestamp) {}
     public record OrderResponse(UUID id, UUID customerId, UUID restaurantId, OrderStatus status, BigDecimal total,
-            List<LineResponse> items, List<HistoryResponse> history, Instant createdAt) {
+            List<LineResponse> items, List<HistoryResponse> history, Instant createdAt, OrderPaymentStatus paymentStatus) {
         static OrderResponse from(FoodOrder o) {
             return new OrderResponse(o.getId(), o.getCustomer().getId(), o.getRestaurant().getId(), o.getStatus(), o.getTotal(),
                 o.getItems().stream().map(i -> new LineResponse(i.getMenuItem().getId(), i.getItemName(), i.getUnitPrice(), i.getQuantity())).toList(),
                 o.getHistory().stream().map(h -> new HistoryResponse(h.getPreviousStatus(), h.getNewStatus(), h.getActor().getId(),
-                        h.getActorRole(), h.getCreatedAt())).toList(), o.getCreatedAt());
+                        h.getActorRole(), h.getCreatedAt())).toList(), o.getCreatedAt(), o.getPaymentStatus());
         }
     }
     public record PageResponse<T>(List<T> content, int page, int size, long totalElements, int totalPages) {}

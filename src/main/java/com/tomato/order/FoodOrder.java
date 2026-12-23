@@ -15,6 +15,7 @@ public class FoodOrder extends OrderRecord {
     @JoinColumn(name="customer_id", nullable=false) private User customer;
     @ManyToOne(fetch=FetchType.LAZY, optional=false)
     @JoinColumn(name="restaurant_id", nullable=false) private RestaurantProfile restaurant;
+    @ManyToOne(fetch=FetchType.LAZY) @JoinColumn(name="assigned_rider_id") private RiderProfile assignedRider;
     @Enumerated(EnumType.STRING) @Column(nullable=false, length=20) private OrderStatus status;
     @Enumerated(EnumType.STRING) @Column(name="payment_status", nullable=false, length=20)
     private OrderPaymentStatus paymentStatus=OrderPaymentStatus.UNPAID;

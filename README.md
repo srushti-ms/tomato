@@ -6,7 +6,7 @@ Java 21 and Maven are required. Development connects to Neon PostgreSQL and Upst
 
 1. In the [Neon console](https://console.neon.tech/), select a development project, branch and database. Open **Connect** and copy the direct connection details. Use a role with permission to create the application tables and PostGIS extension. See [Neon connection guidance](https://neon.com/docs/connect/connect-from-any-app).
 2. Convert the Neon connection string to a JDBC URL with the host, port if supplied, and database name. Put the username and password in separate variables. Use TLS with certificate and hostname verification. For example, `jdbc:postgresql://HOST/DATABASE?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory` uses the JVM trust store. See [pgJDBC SSL configuration](https://jdbc.postgresql.org/documentation/use/#connection-parameters).
-3. In the [Upstash console](https://console.upstash.com/), select a development Redis database and open **Connect Ã¢â€ â€™ TCP**. Copy the TLS connection URL beginning with `rediss://`. Use the TCP credentials and endpoint. URL-encode special characters in the username or password if needed. See [Upstash client guidance](https://upstash.com/docs/redis/howto/connect-client).
+3. In the [Upstash console](https://console.upstash.com/), select a development Redis database and open **Connect ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ TCP**. Copy the TLS connection URL beginning with `rediss://`. Use the TCP credentials and endpoint. URL-encode special characters in the username or password if needed. See [Upstash client guidance](https://upstash.com/docs/redis/howto/connect-client).
 
 Use a separate development branch/database and Redis instance when possible. Keep credentials out of source control and logs.
 
@@ -104,7 +104,7 @@ Place an order with `POST /api/orders` and an optional `Idempotency-Key` header.
 
 Prices and names are captured from the server at placement. Use `GET /api/orders/{id}` for details and `GET /api/orders?page=0&size=20` for history. Customers see their own orders, restaurants see their own restaurant's orders, and admins can see all orders.
 
-Use `POST /api/orders/{id}/status` with a body such as `{"status":"READY"}`. Transitions follow PLACED â†’ ACCEPTED â†’ READY â†’ PICKED_UP â†’ DELIVERED. Customers can cancel while PLACED. Admins can perform valid transitions, including cancellation before pickup. Each transition records the actor and timestamp.
+Use `POST /api/orders/{id}/status` with a body such as `{"status":"READY"}`. Transitions follow PLACED Ã¢â€ â€™ ACCEPTED Ã¢â€ â€™ READY Ã¢â€ â€™ PICKED_UP Ã¢â€ â€™ DELIVERED. Customers can cancel while PLACED. Admins can perform valid transitions, including cancellation before pickup. Each transition records the actor and timestamp.
 
 The payment verifier requires a confirmed payment before acceptance. Rider access and transitions remain blocked until an assignment verifier is implemented. Admins cannot bypass the payment check.
 
@@ -143,3 +143,31 @@ with urllib.request.urlopen(request) as response:
 Webhooks require a pending payment and the server-calculated order amount. Event IDs are stored transactionally. Identical deliveries are acknowledged without repeating updates, and reused IDs with different payloads are rejected. A later event cannot reverse a paid order. Restaurants can accept only paid orders. Order status transitions remain unchanged. The mock signature format has no timestamp expiry, so production providers should add replay-window enforcement alongside event deduplication.
 
 Flyway V4 adds the order payment state and the payment and webhook event tables. Existing orders start as UNPAID. Review pending migrations before starting against the development branch. The integration profile uses isolated PostGIS and Redis containers and requires Docker.
+
+## Phase 5 rider availability and tracking
+
+Riders use their profile ID returned by `GET /api/riders/me`. All endpoints require a Bearer JWT. Only riders can manage their own availability and location. Riders can read their own location, and admins can read any rider's location.
+
+```http
+PATCH /api/riders/me/availability
+Content-Type: application/json
+
+{"available":true}
+```
+
+```http
+POST /api/riders/{id}/location
+Content-Type: application/json
+
+{"latitude":12.9716,"longitude":77.5946}
+```
+
+Use `GET /api/riders/{id}/location` to retrieve the latest recorded location and timestamp. A rider must be online to send updates. Manual offline requests are rejected while active orders exist. The stale scheduler marks riders offline after more than 60 seconds without a location, including riders with active orders, while preserving those assignments. An online rider with no update gets a 60-second grace period. The scheduler runs every 10 seconds by default and can be tuned with `RIDER_STALE_CHECK_MS` via the configuration property below.
+
+PostgreSQL stores availability, capacity and the last location timestamp. Existing profiles without timestamps become stale on the next check. New profiles retain the existing online default. V5 adds the nullable order-to-rider association, indexes and database triggers that serialize capacity checks against the rider row. Active orders are PLACED, ACCEPTED, READY and PICKED_UP. The default capacity remains 2. No assignment or dispatch API is provided.
+
+Redis stores rider IDs in `tomato:{riders}:geo` and the exact coordinates and timestamp in `tomato:{riders}:locations`. A Lua script updates both atomically. Redis GEO uses a limited latitude range, so polar coordinates are indexed at the nearest supported latitude. Nearby lookup expands candidate searches near the poles and filters by the exact stored coordinates. The internal lookup validates coordinates and radius (greater than 0 and at most 1000 km), then filters out unavailable or stale profiles in PostgreSQL. Offline riders are removed from the GEO index while their last location remains readable.
+
+If Redis is unavailable, location updates fail and PostgreSQL does not advance the timestamp. Offline state remains authoritative in PostgreSQL if GEO cleanup fails. Location data is ephemeral in Redis and is restored by the next successful update after Redis data loss.
+
+`mvn -Pintegration verify` includes rider tests using isolated PostGIS and Redis Testcontainers and requires Docker.

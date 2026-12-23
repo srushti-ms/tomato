@@ -45,6 +45,8 @@ springdoc:
   swagger-ui:
     path: /docs
 tomato:
+  rider:
+    stale-check-ms: ${RIDER_STALE_CHECK_MS:10000}
   payment:
     webhook-secret: ${PAYMENT_WEBHOOK_SECRET:}
   jwt:

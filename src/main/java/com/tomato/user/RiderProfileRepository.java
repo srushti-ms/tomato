@@ -10,6 +10,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface RiderProfileRepository extends JpaRepository<RiderProfile, UUID> {
     Optional<RiderProfile> findByUser_Id(UUID userId);
+    @Query("select r.id from RiderProfile r where r.user.id=:id")
+    Optional<UUID> findIdByUserId(@Param("id") UUID id);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from RiderProfile r where r.id=:id")
     Optional<RiderProfile> lockById(@Param("id") UUID id);

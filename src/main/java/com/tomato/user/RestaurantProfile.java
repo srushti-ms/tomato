@@ -25,6 +25,9 @@ public class RestaurantProfile {
         this.restaurantName = restaurantName;
         this.description = description;
     }
+    public Double getPickupLatitude() { return user.getLatitude(); }
+    public Double getPickupLongitude() { return user.getLongitude(); }
+    public void updatePickupLocation(double latitude,double longitude) { user.updateLocation(latitude,longitude); }
     public UUID getId() { return id; }
     public boolean isActive() { return active; }
     public void setActive(boolean active) { this.active = active; }

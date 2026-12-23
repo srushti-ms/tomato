@@ -58,6 +58,7 @@ public class User {
     public String getEmail() { return email; }
     public Role getRole() { return role; }
     public String getAddress() { return address; }
+    public void updateLocation(double latitude, double longitude) { this.latitude=latitude; this.longitude=longitude; }
     public Double getLatitude() { return latitude; }
     public Double getLongitude() { return longitude; }
     public LoginInfo getLogin() { return login; }

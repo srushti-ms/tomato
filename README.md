@@ -6,7 +6,7 @@ Java 21 and Maven are required. Development connects to Neon PostgreSQL and Upst
 
 1. In the [Neon console](https://console.neon.tech/), select a development project, branch and database. Open **Connect** and copy the direct connection details. Use a role with permission to create the application tables and PostGIS extension. See [Neon connection guidance](https://neon.com/docs/connect/connect-from-any-app).
 2. Convert the Neon connection string to a JDBC URL with the host, port if supplied, and database name. Put the username and password in separate variables. Use TLS with certificate and hostname verification. For example, `jdbc:postgresql://HOST/DATABASE?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory` uses the JVM trust store. See [pgJDBC SSL configuration](https://jdbc.postgresql.org/documentation/use/#connection-parameters).
-3. In the [Upstash console](https://console.upstash.com/), select a development Redis database and open **Connect ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ TCP**. Copy the TLS connection URL beginning with `rediss://`. Use the TCP credentials and endpoint. URL-encode special characters in the username or password if needed. See [Upstash client guidance](https://upstash.com/docs/redis/howto/connect-client).
+3. In the [Upstash console](https://console.upstash.com/), select a development Redis database and open **Connect ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ TCP**. Copy the TLS connection URL beginning with `rediss://`. Use the TCP credentials and endpoint. URL-encode special characters in the username or password if needed. See [Upstash client guidance](https://upstash.com/docs/redis/howto/connect-client).
 
 Use a separate development branch/database and Redis instance when possible. Keep credentials out of source control and logs.
 
@@ -104,7 +104,7 @@ Place an order with `POST /api/orders` and an optional `Idempotency-Key` header.
 
 Prices and names are captured from the server at placement. Use `GET /api/orders/{id}` for details and `GET /api/orders?page=0&size=20` for history. Customers see their own orders, restaurants see their own restaurant's orders, and admins can see all orders.
 
-Use `POST /api/orders/{id}/status` with a body such as `{"status":"READY"}`. Transitions follow PLACED Ã¢â€ â€™ ACCEPTED Ã¢â€ â€™ READY Ã¢â€ â€™ PICKED_UP Ã¢â€ â€™ DELIVERED. Customers can cancel while PLACED. Admins can perform valid transitions, including cancellation before pickup. Each transition records the actor and timestamp.
+Use `POST /api/orders/{id}/status` with a body such as `{"status":"READY"}`. Transitions follow PLACED ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ ACCEPTED ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ READY ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ PICKED_UP ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ DELIVERED. Customers can cancel while PLACED. Admins can perform valid transitions, including cancellation before pickup. Each transition records the actor and timestamp.
 
 The payment verifier requires a confirmed payment before acceptance. Rider access and transitions remain blocked until an assignment verifier is implemented. Admins cannot bypass the payment check.
 
@@ -171,3 +171,29 @@ Redis stores rider IDs in `tomato:{riders}:geo` and the exact coordinates and ti
 If Redis is unavailable, location updates fail and PostgreSQL does not advance the timestamp. Offline state remains authoritative in PostgreSQL if GEO cleanup fails. Location data is ephemeral in Redis and is restored by the next successful update after Redis data loss.
 
 `mvn -Pintegration verify` includes rider tests using isolated PostGIS and Redis Testcontainers and requires Docker.
+
+## Phase 6 smart dispatch
+
+Dispatch starts when a paid order transitions to READY. The order transition and a durable PostgreSQL dispatch job commit together. Existing paid READY orders without an assignment are added by V6. The order remains READY until the assigned rider picks it up through the existing status API.
+
+Set the restaurant pickup coordinates at registration or with `PATCH /api/restaurants/me/location` using the restaurant's Bearer JWT.
+
+```json
+{"latitude":12.9716,"longitude":77.5946}
+```
+
+Riders must be online and send location updates as in Phase 5. Use the rider profile ID from `GET /api/riders/me` for these authenticated endpoints.
+
+```http
+GET /api/riders/{id}/offers
+POST /api/riders/{id}/offers/{offerId}/accept
+POST /api/riders/{id}/offers/{offerId}/reject
+```
+
+Accept and reject require no request body. An offer expires 30 seconds after its database creation timestamp. Only its owning rider can see or respond to it. Acceptance checks current availability, location freshness and capacity under PostgreSQL locks. An order has at most one accepted offer and one rider assignment. Rejected and expired riders are never offered the same order again.
+
+The worker publishes order IDs to `tomato:dispatch:stream` and uses the `tomato-dispatch` consumer group. It acknowledges after database processing commits, and reclaims pending messages idle for at least 30 seconds. PostgreSQL jobs are republished after 30 seconds if still queued, so losing a Redis stream entry does not permanently lose the job. Duplicate delivery is expected and handled under order and job locks. This is an at-least-once recovery mechanism while PostgreSQL and workers remain available.
+
+Nearby candidates are ranked using exact stored coordinates. The default search radius is 25 km, configurable through `DISPATCH_RADIUS_KM` (greater than zero and at most 1000). No eligible rider, or missing pickup coordinates, schedules a retry with exponential backoff from 5 seconds up to 300 seconds. Previously attempted riders remain excluded. `DISPATCH_POLL_MS` defaults to 1000. `DISPATCH_WORKER_ENABLED=false` pauses the local worker while leaving durable jobs intact.
+
+V6 adds dispatch jobs, rider offers, uniqueness constraints and an assignment trigger. PostgreSQL remains authoritative for assignments and capacity. Run `mvn clean test` for unit tests and `mvn -Pintegration verify` for the isolated PostGIS and Redis Testcontainers suite.

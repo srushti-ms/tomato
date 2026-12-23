@@ -25,7 +25,7 @@ class OrderServiceTests {
     final IdempotencyRepository keys=mock(IdempotencyRepository.class);
     final PaymentVerification payments=mock(PaymentVerification.class);
     final RiderOrderAuthorization riders=mock(RiderOrderAuthorization.class);
-    final OrderService service=new OrderService(users,restaurants,menu,orders,keys,payments,riders);
+    final OrderService service=new OrderService(users,restaurants,menu,orders,keys,payments,riders, mock(com.tomato.dispatch.DispatchService.class));
     final User customer=mock(User.class);
     final RestaurantProfile restaurant=mock(RestaurantProfile.class);
     final MenuItem item=mock(MenuItem.class);

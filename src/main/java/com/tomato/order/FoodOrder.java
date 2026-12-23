@@ -37,6 +37,12 @@ public class FoodOrder extends OrderRecord {
     public void changeStatus(OrderStatus next, User actor, Role role) {
         history.add(new OrderStatusHistory(this, status, next, actor, role)); status=next;
     }
+    public RiderProfile getAssignedRider() { return assignedRider; }
+    public void assignRider(RiderProfile rider) {
+        if (assignedRider != null || status != OrderStatus.READY || paymentStatus != OrderPaymentStatus.PAID)
+            throw new IllegalStateException("Order cannot be assigned");
+        assignedRider=rider;
+    }
     public User getCustomer() { return customer; }
     public RestaurantProfile getRestaurant() { return restaurant; }
     public OrderStatus getStatus() { return status; }

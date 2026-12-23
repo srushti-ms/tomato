@@ -6,6 +6,8 @@ import com.tomato.food.MenuItem;
 import com.tomato.food.MenuItemRepository;
 import com.tomato.order.OrderDtos.*;
 import com.tomato.payment.PaymentVerification;
+import com.tomato.payment.OrderPaymentStatus;
+import com.tomato.dispatch.DispatchService;
 import com.tomato.user.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -24,11 +26,12 @@ public class OrderService {
     private final IdempotencyRepository keys;
     private final PaymentVerification payments;
     private final RiderOrderAuthorization riders;
+    private final DispatchService dispatch;
 
     public OrderService(UserRepository users, RestaurantProfileRepository restaurants, MenuItemRepository menu,
-            FoodOrderRepository orders, IdempotencyRepository keys, PaymentVerification payments, RiderOrderAuthorization riders) {
+            FoodOrderRepository orders, IdempotencyRepository keys, PaymentVerification payments, RiderOrderAuthorization riders, DispatchService dispatch) {
         this.users=users; this.restaurants=restaurants; this.menu=menu; this.orders=orders;
-        this.keys=keys; this.payments=payments; this.riders=riders;
+        this.keys=keys; this.payments=payments; this.riders=riders; this.dispatch=dispatch;
     }
 
     @Transactional
@@ -137,6 +140,8 @@ public class OrderService {
         User actor=users.findById(principal.userId()).orElseThrow(() -> ApiException.unauthorized("Unauthorized"));
         if (actor.getRole() != principal.role()) throw ApiException.unauthorized("Unauthorized");
         order.changeStatus(next, actor, principal.role());
+        if (next == OrderStatus.READY && order.getPaymentStatus() == OrderPaymentStatus.PAID) dispatch.enqueue(id);
+        if (next == OrderStatus.CANCELLED) dispatch.cancel(id);
         orders.saveAndFlush(order);
         return OrderResponse.from(order);
     }

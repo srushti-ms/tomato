@@ -42,6 +42,18 @@ public class RiderGeoStore {
         return Optional.of(new LocationResponse(id,Double.parseDouble(parts[0]),Double.parseDouble(parts[1]),
                 Instant.ofEpochMilli(Long.parseLong(parts[2]))));
     }
+    public Map<UUID,LocationResponse> locations(List<UUID> ids) {
+        if(ids.isEmpty()) return Map.of();
+        var values=redis.<String,String>opsForHash().multiGet(LOCATIONS,ids.stream().map(UUID::toString).toList());
+        var result=new HashMap<UUID,LocationResponse>();
+        for(int i=0;i<ids.size();i++) {
+            if(values.get(i)==null) continue;
+            String[] parts=values.get(i).split(",");
+            UUID id=ids.get(i);
+            result.put(id,new LocationResponse(id,Double.parseDouble(parts[0]),Double.parseDouble(parts[1]),Instant.ofEpochMilli(Long.parseLong(parts[2]))));
+        }
+        return result;
+    }
     public void removeFromGeo(UUID id) { redis.opsForZSet().remove(GEO,id.toString()); }
     public List<UUID> nearby(double latitude, double longitude, double radiusKm) {
         validate(latitude,longitude);
@@ -66,7 +78,7 @@ public class RiderGeoStore {
         }
         return found;
     }
-    private static double distanceKm(double lat1,double lon1,double lat2,double lon2) {
+    public static double distanceKm(double lat1,double lon1,double lat2,double lon2) {
         double a=Math.pow(Math.sin(Math.toRadians(lat2-lat1)/2),2)
             +Math.cos(Math.toRadians(lat1))*Math.cos(Math.toRadians(lat2))
             *Math.pow(Math.sin(Math.toRadians(lon2-lon1)/2),2);

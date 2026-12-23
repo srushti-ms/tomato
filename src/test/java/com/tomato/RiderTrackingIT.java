@@ -119,6 +119,7 @@ class RiderTrackingIT {
         var rid=riders.me(rider).id();
         riders.availability(rider,true);
         // Fixture assignments exercise database constraints without a public assignment API.
+        jdbc.update("update orders set status='READY',payment_status='PAID' where id in (?,?,?)",ids.get(0),ids.get(1),ids.get(2));
         jdbc.update("update orders set assigned_rider_id=? where id=?",rid,ids.get(0));
         jdbc.update("update orders set assigned_rider_id=? where id=?",rid,ids.get(1));
         assertThat(riders.me(rider).activeOrders()).isEqualTo(2);

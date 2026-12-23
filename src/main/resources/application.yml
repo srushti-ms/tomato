@@ -45,6 +45,10 @@ springdoc:
   swagger-ui:
     path: /docs
 tomato:
+  dispatch:
+    radius-km: ${DISPATCH_RADIUS_KM:25}
+    poll-ms: ${DISPATCH_POLL_MS:1000}
+    worker-enabled: ${DISPATCH_WORKER_ENABLED:true}
   rider:
     stale-check-ms: ${RIDER_STALE_CHECK_MS:10000}
   payment:

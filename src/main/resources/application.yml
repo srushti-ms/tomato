@@ -1,0 +1,55 @@
+spring:
+  application:
+    name: tomato
+  datasource:
+    url: ${DATABASE_URL}
+    username: ${DATABASE_USERNAME}
+    password: ${DATABASE_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+    clean-disabled: true
+    baseline-on-migrate: false
+    validate-on-migrate: true
+    out-of-order: false
+  sql:
+    init:
+      mode: never
+  data:
+    redis:
+      url: ${REDIS_URL}
+      connect-timeout: 10s
+      timeout: 10s
+server:
+  port: ${SERVER_PORT:8080}
+  error:
+    include-message: never
+    include-stacktrace: never
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+  health:
+    db:
+      enabled: true
+    redis:
+      enabled: true
+springdoc:
+  swagger-ui:
+    path: /docs
+tomato:
+  jwt:
+    secret: ${JWT_SECRET:}
+    expiration: ${JWT_EXPIRATION:1h}
+  admin:
+    email: ${ADMIN_EMAIL:}
+    password: ${ADMIN_PASSWORD:}
+  evaluation:
+    enabled: ${EVALUATION_API_ENABLED:false}

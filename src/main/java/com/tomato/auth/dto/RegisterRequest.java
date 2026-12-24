@@ -1,5 +1,8 @@
 package com.tomato.auth.dto;
-import com.tomato.auth.*;
+
+import com.tomato.auth.dto.*;
+import com.tomato.auth.security.*;
+import com.tomato.auth.service.*;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.*;
 public record RegisterRequest(

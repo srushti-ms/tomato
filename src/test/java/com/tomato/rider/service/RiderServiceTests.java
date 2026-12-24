@@ -25,7 +25,8 @@ class RiderServiceTests {
     final RiderOrderCountRepository orders=mock(RiderOrderCountRepository.class);
     final RiderGeoStore geo=mock(RiderGeoStore.class);
     final Instant now=Instant.parse("2026-01-01T00:00:00Z");
-    final RiderService service=new RiderService(riders,orders,geo,Clock.fixed(now,ZoneOffset.UTC));
+    final RiderService service=new RiderService(riders,orders,geo,Clock.fixed(now,ZoneOffset.UTC),
+            mock(com.tomato.tracking.service.TrackingEventRecorder.class));
     final TomatoPrincipal rider=new TomatoPrincipal(userId,"r@example.invalid",Role.RIDER);
     RiderProfile profile(boolean available) {
         var p=org.springframework.beans.BeanUtils.instantiateClass(RiderProfile.class);

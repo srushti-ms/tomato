@@ -12,6 +12,7 @@ import com.tomato.rider.dto.RiderDtos.*;
 import com.tomato.tracking.dto.LocationRequest;
 import com.tomato.tracking.dto.LocationResponse;
 import com.tomato.tracking.service.RiderGeoStore;
+import com.tomato.tracking.service.TrackingEventRecorder;
 import com.tomato.user.entity.*;
 import com.tomato.user.repository.*;
 import com.tomato.user.dto.*;
@@ -33,9 +34,11 @@ public class RiderService {
     private final ActiveRiderOrderCounter orders;
     private final RiderGeoStore geo;
     private final Clock clock;
+    private final TrackingEventRecorder tracking;
 
-    public RiderService(RiderProfileRepository riders, ActiveRiderOrderCounter orders, RiderGeoStore geo, Clock clock) {
+    public RiderService(RiderProfileRepository riders, ActiveRiderOrderCounter orders, RiderGeoStore geo, Clock clock, TrackingEventRecorder tracking) {
         this.riders=riders; this.orders=orders; this.geo=geo; this.clock=clock;
+        this.tracking=tracking;
     }
     private void requireRider(TomatoPrincipal p) {
         if (p.role()!=Role.RIDER) throw ApiException.forbidden("Rider role required");
@@ -73,6 +76,8 @@ public class RiderService {
         var now=Instant.ofEpochMilli(clock.millis());
         var result=geo.put(id,request.latitude(),request.longitude(),now);
         r.recordLocation(now);
+        for (UUID orderId : orders.activeOrderIds(id))
+            tracking.location(orderId, id, request.latitude(), request.longitude(), now);
         return result;
     }
     @Transactional(readOnly=true)

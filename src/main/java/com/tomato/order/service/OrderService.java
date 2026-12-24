@@ -1,5 +1,7 @@
 package com.tomato.order.service;
 
+import com.tomato.tracking.service.TrackingEventRecorder;
+
 
 
 
@@ -40,11 +42,13 @@ public class OrderService {
     private final PaymentVerification payments;
     private final RiderOrderAuthorization riders;
     private final DispatchService dispatch;
+    private final TrackingEventRecorder tracking;
 
     public OrderService(UserRepository users, RestaurantService restaurants, MenuService menu,
-            FoodOrderRepository orders, IdempotencyRepository keys, PaymentVerification payments, RiderOrderAuthorization riders, DispatchService dispatch) {
+            FoodOrderRepository orders, IdempotencyRepository keys, PaymentVerification payments, RiderOrderAuthorization riders, DispatchService dispatch, TrackingEventRecorder tracking) {
         this.users=users; this.restaurants=restaurants; this.menu=menu; this.orders=orders;
         this.keys=keys; this.payments=payments; this.riders=riders; this.dispatch=dispatch;
+        this.tracking=tracking;
     }
 
     @Transactional
@@ -73,6 +77,7 @@ public class OrderService {
             order.addItem(item, line.getValue());
         }
         orders.saveAndFlush(order);
+        tracking.status(order.getId(), order.getStatus());
         if (key != null) keys.saveAndFlush(new IdempotencyRecord(customer, key, hash, order));
         return OrderResponse.from(order);
     }
@@ -154,6 +159,7 @@ public class OrderService {
         if (next == OrderStatus.READY && order.getPaymentStatus() == OrderPaymentStatus.PAID) dispatch.enqueue(id);
         if (next == OrderStatus.CANCELLED) dispatch.cancel(id);
         orders.saveAndFlush(order);
+        tracking.status(id, next);
         return OrderResponse.from(order);
     }
 }

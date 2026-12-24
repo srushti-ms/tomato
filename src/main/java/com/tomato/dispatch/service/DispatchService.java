@@ -1,5 +1,7 @@
 package com.tomato.dispatch.service;
 
+import com.tomato.tracking.service.TrackingEventRecorder;
+
 
 
 
@@ -43,11 +45,13 @@ public class DispatchService {
     private final RiderService riderService;
     private final RiderGeoStore geo;
     private final double radiusKm;
+    private final TrackingEventRecorder tracking;
     public DispatchService(DispatchStore store,FoodOrderRepository orders,RiderProfileRepository riders,
-            ActiveRiderOrderCounter counts,RiderService riderService,RiderGeoStore geo,
+            ActiveRiderOrderCounter counts,RiderService riderService,RiderGeoStore geo, TrackingEventRecorder tracking,
             @org.springframework.beans.factory.annotation.Value("${tomato.dispatch.radius-km:25}") double radiusKm) {
         this.store=store; this.orders=orders; this.riders=riders; this.counts=counts;
         this.riderService=riderService; this.geo=geo;
+        this.tracking=tracking;
         if(!Double.isFinite(radiusKm) || radiusKm<=0 || radiusKm>1000) throw new IllegalArgumentException("Invalid dispatch radius");
         this.radiusKm=radiusKm;
     }
@@ -138,6 +142,7 @@ public class DispatchService {
                rider.getLastLocationAt().isBefore(now.minusSeconds(60)) || counts.activeCount(riderId)>=rider.getCapacity())
                 throw ApiException.conflict("Rider is offline or at capacity");
             order.assignRider(rider);
+            tracking.assigned(order.getId(), riderId);
             store.respond(offerId,"ACCEPTED",now);
             store.state(order.getId(),"ASSIGNED",now,0);
         } else {

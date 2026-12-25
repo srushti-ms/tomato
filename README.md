@@ -197,3 +197,46 @@ The worker publishes order IDs to `tomato:dispatch:stream` and uses the `tomato-
 Nearby candidates are ranked using exact stored coordinates. The default search radius is 25 km, configurable through `DISPATCH_RADIUS_KM` (greater than zero and at most 1000). No eligible rider, or missing pickup coordinates, schedules a retry with exponential backoff from 5 seconds up to 300 seconds. Previously attempted riders remain excluded. `DISPATCH_POLL_MS` defaults to 1000. `DISPATCH_WORKER_ENABLED=false` pauses the local worker while leaving durable jobs intact.
 
 V6 adds dispatch jobs, rider offers, uniqueness constraints and an assignment trigger. PostgreSQL remains authoritative for assignments and capacity. Run `mvn clean test` for unit tests and `mvn -Pintegration verify` for the isolated PostGIS and Redis Testcontainers suite.
+
+## AI customer support
+
+Set `AI_PROVIDER=gemini` and `GEMINI_API_KEY` in your local environment or ignored `.env`.
+Optional settings are `GEMINI_MODEL`, `GEMINI_BASE_URL`, `GEMINI_CONNECT_TIMEOUT_MS` and
+`GEMINI_RESPONSE_TIMEOUT_MS`. Load the environment as described above and start with `mvn spring-boot:run`.
+Missing configuration leaves other modules available and returns 503 for support requests.
+
+Send a customer Bearer token to `POST /api/support/chat` with JSON such as
+
+```json
+{"message":"Where is my order?","orderId":"00000000-0000-0000-0000-000000000001"}
+```
+
+An example response is
+
+```json
+{"success":true,"message":"Request successful","data":{"answer":"Your order status is READY. A rider has not been assigned yet.","orderId":"00000000-0000-0000-0000-000000000001"}}
+```
+
+The order ID is required except for recognized general greetings and help questions. Requests are stateless.
+Gemini generates an answer from approved sentences. Tomato validates it against authoritative order
+and tracking data, so the model cannot supply arbitrary status, rider or ETA facts. An unavailable ETA
+is reported as unavailable. Cancellation questions provide guidance only and never change an order.
+### Switching AI providers
+
+Set `AI_PROVIDER=gemini` for the existing Gemini configuration, or use Groq:
+
+```dotenv
+AI_PROVIDER=groq
+GROQ_API_KEY=
+GROQ_MODEL=openai/gpt-oss-20b
+GROQ_BASE_URL=https://api.groq.com/openai/v1
+GROQ_CONNECT_TIMEOUT_MS=10000
+GROQ_RESPONSE_TIMEOUT_MS=60000
+```
+
+Set the key privately in your process environment or local `.env`, then load it into the Maven
+or IDE process as described in the setup section. Restart the application after switching.
+Groq requires a key and model when selected. The example model is listed in
+[Groq's supported models](https://console.groq.com/docs/models) and
+[Free Plan limits](https://console.groq.com/docs/rate-limits). Availability and limits depend on
+your account and may change. The endpoint and response format remain the same.

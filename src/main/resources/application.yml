@@ -59,5 +59,19 @@ tomato:
   admin:
     email: ${ADMIN_EMAIL:}
     password: ${ADMIN_PASSWORD:}
+  support:
+    ai:
+      provider: ${AI_PROVIDER:gemini}
+      key: ${GEMINI_API_KEY:}
+      model: ${GEMINI_MODEL:gemini-3.8-flash}
+      base-url: ${GEMINI_BASE_URL:https://generativelanguage.googleapis.com}
+      connect-timeout-ms: ${GEMINI_CONNECT_TIMEOUT_MS:5000}
+      response-timeout-ms: ${GEMINI_RESPONSE_TIMEOUT_MS:15000}
+      groq:
+        key: ${GROQ_API_KEY:}
+        model: ${GROQ_MODEL:}
+        base-url: ${GROQ_BASE_URL:https://api.groq.com/openai/v1}
+        connect-timeout-ms: ${GROQ_CONNECT_TIMEOUT_MS:10000}
+        response-timeout-ms: ${GROQ_RESPONSE_TIMEOUT_MS:60000}
   evaluation:
     enabled: ${EVALUATION_API_ENABLED:false}

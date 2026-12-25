@@ -27,10 +27,24 @@ public class DispatchScheduler {
     }
     @Scheduled(fixedDelayString="${tomato.dispatch.poll-ms:1000}",initialDelayString="${tomato.dispatch.poll-ms:1000}")
     public void tick() {
-        try { publisher.publishDue(); } catch(RuntimeException e) { log.warn("Dispatch publication failed; durable jobs will retry"); }
-        try { stream.poll(service); } catch(RuntimeException e) { log.warn("Dispatch stream processing failed; pending messages will be recovered"); }
         try {
-            for(var id:store.expiredDue()) service.expire(id);
-        } catch(RuntimeException e) { log.warn("Dispatch offer expiration will be retried"); }
+            publisher.publishDue();
+        } catch (RuntimeException e) {
+            log.error("Dispatch publication failed", e);
+        }
+
+        try {
+            stream.poll(service);
+        } catch (RuntimeException e) {
+            log.error("Dispatch stream processing failed", e);
+        }
+
+        try {
+            for (var id : store.expiredDue()) {
+                service.expire(id);
+            }
+        } catch (RuntimeException e) {
+            log.error("Dispatch offer expiration failed", e);
+        }
     }
 }

@@ -9,6 +9,8 @@ import com.tomato.tracking.service.RiderGeoStore;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.time.Instant;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -54,6 +56,19 @@ public class TrackingEventRepository {
                     return Optional.empty();
             }
         }
+        if (type == TrackingEventType.ETA_UPDATED) {
+            Boolean active = jdbc.queryForObject("select exists(select 1 from orders where id=? and status not in ('DELIVERED','CANCELLED'))",
+                    Boolean.class, orderId);
+            if (!Boolean.TRUE.equals(active)) return Optional.empty();
+            var previous = jdbc.query("select * from tracking_events where order_id=? and event_type='ETA_UPDATED' order by sequence desc limit 1",
+                    this::map, orderId).stream().findFirst();
+            if (previous.isPresent()) {
+                Instant oldEta = Instant.parse(previous.get().payload().path("estimatedDeliveryAt").asText());
+                Instant newEta = Instant.parse(payload.get("estimatedDeliveryAt").toString());
+                if (Duration.between(oldEta, newEta).abs().compareTo(Duration.ofMinutes(2)) < 0)
+                    return Optional.empty();
+            }
+        }
         long sequence = jdbc.queryForObject("update tracking_event_heads set last_sequence=last_sequence+1 where order_id=? returning last_sequence", Long.class, orderId);
         UUID id = UUID.randomUUID();
         String encoded;
@@ -65,6 +80,11 @@ public class TrackingEventRepository {
 
     public Optional<TrackingEvent> findById(UUID orderId, UUID eventId) {
         return jdbc.query("select * from tracking_events where order_id=? and id=?", this::map, orderId, eventId).stream().findFirst();
+    }
+
+    public Optional<TrackingEvent> latest(UUID orderId) {
+        return jdbc.query("select * from tracking_events where order_id=? order by sequence desc limit 1", this::map, orderId)
+                .stream().findFirst();
     }
 
     private Optional<TrackingEvent> findByKey(UUID orderId, String key) {

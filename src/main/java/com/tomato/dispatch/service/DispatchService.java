@@ -38,6 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class DispatchService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(DispatchService.class);
     private final DispatchStore store;
     private final FoodOrderRepository orders;
     private final RiderProfileRepository riders;
@@ -82,21 +83,43 @@ public class DispatchService {
             return;
         }
         Double lat=order.getRestaurant().getPickupLatitude(), lon=order.getRestaurant().getPickupLongitude();
-        if(lat==null || lon==null) { retry(job,now); return; }
+        if(lat==null || lon==null || !Double.isFinite(lat) || !Double.isFinite(lon)
+                || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+            log.warn("Dispatch waiting for valid restaurant coordinates. orderId={}, restaurantId={}",
+                    id, order.getRestaurant().getId());
+            retry(job,now);
+            return;
+        }
         Set<UUID> attempted=store.attempted(id);
         var candidates=riderService.nearby(lat,lon,radiusKm).stream().filter(r -> !attempted.contains(r)).toList();
         var locations=geo.locations(candidates);
         UUID best=null; double bestDistance=Double.POSITIVE_INFINITY;
+        int missingLocation=0, unavailable=0, atCapacity=0;
         for(var rider:riders.findAllById(candidates)) {
             var location=locations.get(rider.getId());
-            if(location==null || !rider.isAvailable() || counts.activeCount(rider.getId())>=rider.getCapacity()) continue;
+            if(location==null) { missingLocation++; continue; }
+            if(!rider.isAvailable()) { unavailable++; continue; }
+            if(counts.activeCount(rider.getId())>=rider.getCapacity()) { atCapacity++; continue; }
             double distance=RiderGeoStore.distanceKm(lat,lon,location.latitude(),location.longitude());
             if(distance<bestDistance || (distance==bestDistance && (best==null || rider.getId().compareTo(best)<0))) {
                 best=rider.getId(); bestDistance=distance;
             }
         }
-        if(best==null) { retry(job,now); return; }
-        var offer=store.createOffer(id,best,store.now());
+        if(best==null) {
+            log.info("Dispatch waiting for eligible rider. orderId={}, restaurantId={}, radiusKm={}, nearbyNotAttempted={}, attempted={}, missingLocation={}, unavailable={}, atCapacity={}",
+                    id, order.getRestaurant().getId(), radiusKm, candidates.size(), attempted.size(),
+                    missingLocation, unavailable, atCapacity);
+            retry(job,now);
+            return;
+        }
+        RiderOffer offer;
+        try {
+            offer=store.createOffer(id,best,store.now());
+        } catch (RuntimeException e) {
+            log.error("Dispatch offer creation failed. orderId={}, restaurantId={}, riderId={}",
+                    id, order.getRestaurant().getId(), best, e);
+            throw e;
+        }
         store.state(id,"OFFERED",offer.expiresAt(),0);
     }
     private void retry(Job job,Instant now) {

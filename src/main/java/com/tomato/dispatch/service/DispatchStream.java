@@ -73,8 +73,13 @@ public class DispatchStream {
         try {
             service.process(id);
             acknowledge(record);
-        } catch(RuntimeException e) {
-            log.warn("Dispatch message remains pending for recovery");
+        } catch (RuntimeException e) {
+            log.error(
+                    "Failed to process dispatch message. orderId={}, recordId={}",
+                    id,
+                    record.getId(),
+                    e
+            );
         }
     }
     private void acknowledge(MapRecord<String,String,String> record) {

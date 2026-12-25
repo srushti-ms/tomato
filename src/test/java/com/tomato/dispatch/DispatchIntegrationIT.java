@@ -84,6 +84,8 @@ class DispatchIntegrationIT {
     @Autowired OrderService orders;
     @Autowired PaymentService payments;
     @Autowired RiderService riders;
+    @Autowired com.tomato.restaurant.service.RestaurantService restaurants;
+    @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
     @Autowired DispatchService dispatch;
     @Autowired DispatchPublisher publisher;
     @Autowired DispatchStream stream;
@@ -135,7 +137,7 @@ class DispatchIntegrationIT {
         UUID id=ready(f);
         tick();
         var first=offer(near,id);
-        assertThat(Duration.between(first.createdAt(),first.expiresAt())).isEqualTo(Duration.ofSeconds(30));
+        assertThat(Duration.between(first.createdAt(),first.expiresAt())).isEqualTo(Duration.ofMinutes(15));
         String token=jwt.generate(users.findById(near.principal().userId()).orElseThrow());
         mvc.perform(get("/api/riders/"+near.id()+"/offers").header("Authorization","Bearer "+token))
             .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value(first.id().toString()));
@@ -144,7 +146,7 @@ class DispatchIntegrationIT {
         conflict(() -> dispatch.respond(near.principal(),near.id(),first.id(),true));
         tick();
         var next=offer(second,id);
-        jdbc.update("update rider_offers set created_at=statement_timestamp()-interval '31 seconds', expires_at=statement_timestamp()-interval '1 second' where id=?",next.id());
+        jdbc.update("update rider_offers set created_at=statement_timestamp()-interval '901 seconds', expires_at=statement_timestamp()-interval '1 second' where id=?",next.id());
         jdbc.update("update dispatch_jobs set next_attempt_at=clock_timestamp()-interval '1 second' where order_id=?",id);
         conflict(() -> dispatch.respond(second.principal(),second.id(),next.id(),true));
         dispatch.expire(id);
@@ -229,6 +231,55 @@ class DispatchIntegrationIT {
         new DispatchStream(redisTemplate).poll(dispatch);
         assertThat(offer(rider,id).status()).isEqualTo("PENDING");
     }
+    @Test void restaurantCoordinatesPersistAndDriveDispatch() {
+        var f=fixture();
+        assertThat(jdbc.queryForObject("select latitude from users where id=?",Double.class,f.restaurant().userId()))
+            .isEqualTo(f.lat());
+        assertThat(jdbc.queryForObject("select longitude from users where id=?",Double.class,f.restaurant().userId()))
+            .isEqualTo(20.0);
+        double moved=f.lat()+2;
+        restaurants.updatePickupLocation(f.restaurant().userId(),
+            new com.tomato.restaurant.dto.PickupLocationRequest(moved,20.0));
+        assertThat(jdbc.queryForObject("select latitude from users where id=?",Double.class,f.restaurant().userId()))
+            .isEqualTo(moved);
+        transactions.executeWithoutResult(status -> {
+            var profile=restaurants.findOwned(f.restaurant().userId()).orElseThrow();
+            assertThat(profile.getId()).isEqualTo(f.restaurantId());
+            assertThat(profile.getPickupLatitude()).isEqualTo(moved);
+        });
+        var outside=rider(f.lat(),20.0);
+        var inside=rider(moved+0.001,20.0);
+        UUID id=ready(f);
+        tick();
+        var offer=offer(inside,id);
+        assertThat(Duration.between(offer.createdAt(),offer.expiresAt())).isEqualTo(Duration.ofMinutes(15));
+        assertThat(store.offers(outside.id())).noneMatch(o -> o.orderId().equals(id));
+        assertThat(jdbc.queryForObject("select expires_at = created_at + interval '15 minutes' from rider_offers where id=?",
+            Boolean.class,offer.id())).isTrue();
+        assertThatThrownBy(() -> jdbc.update("update rider_offers set expires_at=created_at+interval '30 seconds' where id=?",offer.id()))
+            .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
+    @Test void concurrentProcessingCreatesOnlyOneOffer() throws Exception {
+        var f=fixture();
+        var rider=rider(f.lat()+0.001,20.0);
+        UUID id=ready(f);
+        publisher.publishDue();
+        var gate=new CountDownLatch(1);
+        try(var pool=Executors.newFixedThreadPool(2)) {
+            var tasks=new ArrayList<Future<?>>();
+            for(int i=0;i<2;i++) tasks.add(pool.submit(() -> {
+                gate.await();
+                dispatch.process(id);
+                return null;
+            }));
+            gate.countDown();
+            for(var task:tasks) task.get(30,TimeUnit.SECONDS);
+        }
+        assertThat(jdbc.queryForObject("select count(*) from rider_offers where order_id=?",Integer.class,id)).isEqualTo(1);
+        assertThat(offer(rider,id).status()).isEqualTo("PENDING");
+    }
+
     @Test void unpaidOrdersAreNotQueued() {
         var f=fixture();
         var order=orders.place(f.customer(),new CreateRequest(f.restaurantId(),List.of(new LineRequest(f.itemId(),1))),null);

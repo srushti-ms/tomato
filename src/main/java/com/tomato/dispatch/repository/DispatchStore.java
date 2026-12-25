@@ -55,7 +55,7 @@ public class DispatchStore {
         UUID id=UUID.randomUUID();
         // PostgreSQL timestamps have microsecond precision.
         now=now.truncatedTo(java.time.temporal.ChronoUnit.MICROS);
-        Instant expires=now.plusSeconds(30);
+        Instant expires=now.plusSeconds(15 * 60);
         jdbc.update("insert into rider_offers(id,order_id,rider_id,status,created_at,expires_at) values (?,?,?,'PENDING',?,?)",
             id,orderId,riderId,Timestamp.from(now),Timestamp.from(expires));
         return new RiderOffer(id,orderId,riderId,"PENDING",now,expires);

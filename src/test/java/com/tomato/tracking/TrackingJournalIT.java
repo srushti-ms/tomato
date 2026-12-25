@@ -2,6 +2,10 @@ package com.tomato.tracking;
 
 import com.tomato.tracking.entity.TrackingEventType;
 import com.tomato.tracking.repository.TrackingEventRepository;
+import com.tomato.tracking.service.TrackingEventRecorder;
+import com.tomato.tracking.service.RiderGeoStore;
+import com.tomato.order.entity.OrderStatus;
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
@@ -44,6 +48,8 @@ class TrackingJournalIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
     @Autowired TrackingEventRepository events;
+    @Autowired TrackingEventRecorder recorder;
+    @Autowired RiderGeoStore geo;
 
     UUID order() {
         return tx.execute(s -> {
@@ -92,5 +98,45 @@ class TrackingJournalIT {
             for (var task : tasks) assertThat(task.get(20, TimeUnit.SECONDS)).isEqualTo(first);
         }
         assertThat(events.after(order, null, 10)).hasSize(1);
+    }
+
+    @Test void assignmentAndMovementRecordMaterialEtaChanges() {
+        UUID order = order(), unrelated = order(), rider = UUID.randomUUID(), user = UUID.randomUUID();
+        Instant now = Instant.now();
+        tx.executeWithoutResult(s -> {
+            jdbc.update("insert into users(id,email,role,created_at,updated_at) values (?,?,1,now(),now())", user, user + "@example.invalid");
+            jdbc.update("insert into rider_profiles(id,user_id) values (?,?)", rider, user);
+            jdbc.update("update users set latitude=12,longitude=77 where id in (select customer_id from orders where id=? union select r.user_id from restaurant_profiles r join orders o on o.restaurant_id=r.id where o.id=?)", order, order);
+            jdbc.update("update orders set status='READY',payment_status='PAID' where id=?", order);
+            recorder.status(order, OrderStatus.READY);
+        });
+        geo.put(rider, 12, 77, now);
+        tx.executeWithoutResult(s -> {
+            jdbc.update("update orders set assigned_rider_id=? where id=?", rider, order);
+            recorder.assigned(order, rider);
+        });
+        tx.executeWithoutResult(s -> {
+            recorder.location(order, rider, 13, 77, now.plusSeconds(1));
+            recorder.location(unrelated, rider, 13, 77, now.plusSeconds(1));
+            recorder.location(order, rider, 13.00001, 77, now.plusSeconds(2));
+        });
+        assertThat(events.after(order, null, 100)).extracting(e -> e.type()).containsExactly(
+                TrackingEventType.ORDER_STATUS_UPDATED, TrackingEventType.RIDER_ASSIGNED, TrackingEventType.ETA_UPDATED,
+                TrackingEventType.RIDER_LOCATION_UPDATED, TrackingEventType.ETA_UPDATED);
+        assertThat(events.after(unrelated, null, 100)).isEmpty();
+    }
+
+    @Test void etaChangesBelowThresholdAndRollbackAreNotPublished() {
+        UUID order = order();
+        Instant eta = Instant.now();
+        tx.executeWithoutResult(s -> recorder.eta(order, "first", eta));
+        tx.executeWithoutResult(s -> recorder.eta(order, "small", eta.plusSeconds(60)));
+        assertThatThrownBy(() -> tx.execute(s -> {
+            recorder.eta(order, "rollback", eta.plusSeconds(300));
+            throw new IllegalStateException("rollback");
+        })).isInstanceOf(IllegalStateException.class);
+        tx.executeWithoutResult(s -> recorder.eta(order, "retry", eta.plusSeconds(300)));
+        assertThat(events.after(order, null, 100)).extracting(e -> e.type())
+                .containsExactly(TrackingEventType.ETA_UPDATED, TrackingEventType.ETA_UPDATED);
     }
 }

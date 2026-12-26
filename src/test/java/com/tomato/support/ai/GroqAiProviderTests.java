@@ -36,13 +36,30 @@ class GroqAiProviderTests {
         server.verify();
     }
 
+    @Test void groundedSupportAnswerWorksThroughGroq() throws Exception {
+        String answer="Tomato lets you browse restaurant menus, place orders, pay and track delivery in the app.";
+        String response=mapper.writeValueAsString(Map.of("choices",java.util.List.of(
+                Map.of("message",Map.of("content",mapper.writeValueAsString(Map.of("answer",answer)))))));
+        server.expect(requestTo(url)).andRespond(withSuccess(response,MediaType.APPLICATION_JSON));
+        var support=new com.tomato.support.service.SupportService(
+                org.mockito.Mockito.mock(com.tomato.order.service.OrderService.class),
+                org.mockito.Mockito.mock(com.tomato.tracking.service.TrackingReplayService.class),
+                java.util.Optional.of(provider));
+        var customer=new com.tomato.auth.security.TomatoPrincipal(java.util.UUID.randomUUID(),
+                "test@example.invalid",com.tomato.user.entity.Role.CUSTOMER);
+        assertThat(support.chat(customer,new com.tomato.support.dto.SupportDtos.ChatRequest("Hello",null)).answer())
+                .isEqualTo(answer);
+        server.verify();
+    }
     @Test void mapsHttpFailures() {
         for (HttpStatus status : new HttpStatus[]{HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN,
                 HttpStatus.TOO_MANY_REQUESTS, HttpStatus.INTERNAL_SERVER_ERROR, HttpStatus.SERVICE_UNAVAILABLE}) {
             var localBuilder = RestClient.builder();
             var mock = MockRestServiceServer.bindTo(localBuilder).build();
             var local = new GroqAiProvider(localBuilder.build(), mapper, "test-key", "test/model", "https://example.invalid/openai/v1");
-            mock.expect(requestTo(url)).andRespond(withStatus(status));
+            mock.expect(status == HttpStatus.SERVICE_UNAVAILABLE
+                    ? org.springframework.test.web.client.ExpectedCount.times(2)
+                    : org.springframework.test.web.client.ExpectedCount.once(), requestTo(url)).andRespond(withStatus(status));
             assertThatThrownBy(() -> local.answer("hello", null, Map.of()))
                     .isInstanceOfSatisfying(SupportProviderException.class, e -> {
                         assertThat(e.status()).isEqualTo(status == HttpStatus.TOO_MANY_REQUESTS

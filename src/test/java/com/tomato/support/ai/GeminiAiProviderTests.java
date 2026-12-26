@@ -39,7 +39,9 @@ class GeminiAiProviderTests {
             var localBuilder = RestClient.builder();
             var mock = MockRestServiceServer.bindTo(localBuilder).build();
             var local = new GeminiAiProvider(localBuilder.build(), mapper, "test-key", "test-flash", "https://example.invalid");
-            mock.expect(requestTo(url)).andRespond(withStatus(status));
+            mock.expect(status == HttpStatus.SERVICE_UNAVAILABLE
+                    ? org.springframework.test.web.client.ExpectedCount.times(2)
+                    : org.springframework.test.web.client.ExpectedCount.once(), requestTo(url)).andRespond(withStatus(status));
             assertThatThrownBy(() -> local.answer("hello", null, Map.of()))
                     .isInstanceOfSatisfying(SupportProviderException.class, e -> {
                         assertThat(e.status()).isEqualTo(status == HttpStatus.TOO_MANY_REQUESTS

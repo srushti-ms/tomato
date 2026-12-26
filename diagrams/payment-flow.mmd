@@ -1,0 +1,9 @@
+sequenceDiagram
+  participant C as Customer
+  participant P as Payment service
+  participant DB as PostgreSQL
+  C->>P: Initiate payment
+  P->>DB: Store pending payment
+  P->>P: Receive provider event
+  P->>DB: Check amount and event history
+  P->>DB: Commit payment and order state

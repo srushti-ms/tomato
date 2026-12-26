@@ -1,0 +1,7 @@
+flowchart LR
+  Q[Customer question] --> I[Intent resolver]
+  I --> O[Order and tracking context]
+  O --> F[Selected facts and waiting stage]
+  F --> A[Groq or Gemini]
+  A --> V[Check answer against facts]
+  V --> R[Support response]

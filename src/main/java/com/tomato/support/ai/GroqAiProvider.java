@@ -34,12 +34,14 @@ public class GroqAiProvider implements AiProvider {
 
     @Override
     public String answer(String message, OrderContext context, Map<Topic, String> facts) {
+        return ProviderRetry.call(() -> request(message, context, facts));
+    }
+
+    private String request(String message, OrderContext context, Map<Topic, String> facts) {
         if (key == null || key.isBlank() || model == null || model.isBlank() || baseUrl == null || baseUrl.isBlank())
             throw unavailable();
         try {
-            String input = mapper.writeValueAsString(context == null
-                    ? Map.of("message", message, "facts", facts)
-                    : Map.of("message", message, "order", context, "facts", facts));
+            String input = mapper.writeValueAsString(Map.of("message", message, "facts", facts));
             var body = Map.of("model", model, "stream", false,
                     "response_format", Map.of("type", "json_object"),
                     "messages", List.of(Map.of("role", "system", "content", GeminiAiProvider.INSTRUCTION),
@@ -59,6 +61,8 @@ public class GroqAiProvider implements AiProvider {
             log.warn("Groq HTTP failure status={}", status);
             if (status == 429) throw new SupportProviderException(HttpStatus.TOO_MANY_REQUESTS,
                     "Support is busy. Please try again later.");
+            if (status == 502 || status == 503 || status == 504)
+                throw new SupportProviderException(HttpStatus.SERVICE_UNAVAILABLE, "AI support is currently unavailable.", true);
             throw unavailable();
         } catch (ResourceAccessException e) {
             log.warn("Groq transport failure exception={}", e.getClass().getName());

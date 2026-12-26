@@ -12,18 +12,22 @@ import com.tomato.tracking.service.TrackingReplayService;
 import com.tomato.user.entity.Role;
 import java.util.EnumMap;
 import java.util.HashSet;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 @Service
 public class SupportService {
-    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SupportService.class);
+    private static final String HELP = "Tomato lets you browse restaurant menus, place orders, pay and track delivery in the app.";
     private final OrderService orders;
     private final TrackingReplayService tracking;
     private final Optional<AiProvider> provider;
+    private final SupportIntentResolver resolver = new SupportIntentResolver();
+
     public SupportService(OrderService orders, TrackingReplayService tracking, Optional<AiProvider> provider) {
         this.orders = orders;
         this.tracking = tracking;
@@ -35,69 +39,95 @@ public class SupportService {
         if (principal.role() != Role.CUSTOMER) throw ApiException.forbidden("Customer role required");
         if (request.message() == null || request.message().isBlank() || request.message().length() > 1000)
             throw ApiException.badRequest("A message of up to 1000 characters is required");
-        OrderContext context = null;
-        if (request.orderId() != null) {
-            var order = orders.get(principal, request.orderId());
-            var frames = tracking.initial(request.orderId(), null);
-            var snapshot = !frames.isEmpty() && frames.getFirst().data() instanceof TrackingSnapshot s ? s : null;
-            if (snapshot == null || snapshot.restaurant() == null)
-                throw new SupportProviderException(HttpStatus.SERVICE_UNAVAILABLE, "Order context is unavailable.");
-            context = new OrderContext(order.id(), order.status().name(), order.paymentStatus().name(),
-                    order.createdAt(), snapshot.restaurant().name(),
-                    order.items().stream().map(i -> new Item(i.name(), i.quantity())).toList(),
-                    order.total(), snapshot.rider() != null, snapshot.estimatedDeliveryAt(),
-                    snapshot.riderLocation() == null ? null : snapshot.riderLocation().updatedAt());
-        } else if (!generalQuestion(request.message())) {
-            throw ApiException.badRequest("An order ID is required for this question");
+        var selection = resolver.resolve(request.message(), request.orderId());
+        switch (selection.intent()) {
+            case CLARIFY -> throw ApiException.badRequest("Please provide the order ID and what you would like to know.");
+            case OUT_OF_SCOPE -> {
+                return new ChatResponse("I can help with Tomato food delivery and order questions.", null);
+            }
+            case GENERAL_SUPPORT -> {
+                return generate(request.message(), null, null, Map.of(Topic.HELP, HELP));
+            }
+            case ORDER_HISTORY -> {
+                var history = orders.history(principal, 0, 5).content();
+                if (history.isEmpty()) return new ChatResponse("You have no previous orders yet.", null);
+                String summary = "Your recent orders are " + history.stream().map(o -> o.id() + " ("
+                        + o.status() + ", total " + o.total().toPlainString() + ", created " + o.createdAt() + ")")
+                        .collect(Collectors.joining("; ")) + ".";
+                return generate(request.message(), null, null, Map.of(Topic.HISTORY, summary));
+            }
+            default -> {}
         }
-        var ai = provider.orElseThrow(() -> { log.warn("Support AI provider is not configured"); return new SupportProviderException(HttpStatus.SERVICE_UNAVAILABLE,
-                "AI support is currently unavailable."); });
-        var facts = facts(context);
-        String answer = ai.answer(request.message(), context, facts);
-        if (!isGrounded(answer, facts))
-            throw new SupportProviderException(HttpStatus.BAD_GATEWAY, "AI support returned an invalid response.");
-        return new ChatResponse(answer, request.orderId());
+        UUID id = request.orderId();
+        if (selection.intent() == SupportIntentResolver.Intent.PREVIOUS_ORDER) {
+            var recent = orders.history(principal, 0, 1).content();
+            if (recent.isEmpty()) return new ChatResponse("You have no previous orders yet.", null);
+            id = recent.getFirst().id();
+        }
+        var order = orders.get(principal, id);
+        var frames = tracking.initial(id, null);
+        var snapshot = !frames.isEmpty() && frames.getFirst().data() instanceof TrackingSnapshot s ? s : null;
+        if (snapshot == null || snapshot.restaurant() == null)
+            throw new SupportProviderException(HttpStatus.SERVICE_UNAVAILABLE, "Order context is unavailable.");
+        var context = new OrderContext(order.id(), order.status().name(), order.paymentStatus().name(),
+                order.createdAt(), snapshot.restaurant().name(),
+                order.items().stream().map(i -> new Item(i.name(), i.quantity())).toList(),
+                order.total(), snapshot.rider() != null, snapshot.estimatedDeliveryAt(),
+                snapshot.riderLocation() == null ? null : snapshot.riderLocation().updatedAt());
+        var all = facts(context);
+        var relevant = new EnumMap<Topic, String>(Topic.class);
+        for (Topic topic : selection.topics()) if (all.containsKey(topic)) relevant.put(topic, all.get(topic));
+        if (relevant.isEmpty()) throw new SupportProviderException(HttpStatus.SERVICE_UNAVAILABLE, "Order context is unavailable.");
+        return generate(request.message(), id, context, relevant);
     }
 
-    private static final String HELP = "Tomato lets you browse restaurant menus, place orders, pay and track delivery in the app.";
-    private boolean generalQuestion(String message) {
-        String normalized = message.toLowerCase(Locale.ROOT).strip().replaceAll("[.!?]+$", "").strip();
-        return java.util.Set.of("hi", "hello", "hey", "how does tomato work", "what is tomato",
-                "how do i use tomato", "how can i get help").contains(normalized);
+    private ChatResponse generate(String message, UUID id, OrderContext context, Map<Topic, String> facts) {
+        var ai = provider.orElseThrow(() -> new SupportProviderException(HttpStatus.SERVICE_UNAVAILABLE,
+                "AI support is currently unavailable."));
+        String answer = ai.answer(message, context, facts);
+        if (!isGrounded(answer, facts))
+            throw new SupportProviderException(HttpStatus.BAD_GATEWAY, "AI support returned an invalid response.");
+        return new ChatResponse(answer, id);
     }
 
     private Map<Topic, String> facts(OrderContext c) {
         var facts = new EnumMap<Topic, String>(Topic.class);
-        facts.put(Topic.HELP, HELP);
-        if (c == null) return facts;
-        String explanation = switch (c.status()) {
-            case "PLACED" -> "The restaurant has not accepted it yet.";
-            case "ACCEPTED" -> "The restaurant has accepted it.";
-            case "READY" -> "The restaurant has marked it ready for pickup.";
-            case "PICKED_UP" -> "The rider has picked it up.";
-            case "DELIVERED" -> "Delivery is complete.";
-            case "CANCELLED" -> "The order was cancelled.";
-            default -> "";
+        String status = switch (c.status()) {
+            case "PLACED" -> "Your order has been placed and is awaiting restaurant acceptance.";
+            case "ACCEPTED" -> "The restaurant has accepted your order.";
+            case "READY" -> "Your order is ready for pickup.";
+            case "PICKED_UP" -> "The rider has picked up your order.";
+            case "DELIVERED" -> "Your order has been delivered successfully.";
+            case "CANCELLED" -> "Your order was cancelled.";
+            default -> "Your order status is " + c.status() + ".";
         };
-        facts.put(Topic.STATUS, ("Your order status is " + c.status() + ". " + explanation).strip());
+        facts.put(Topic.STATUS, status);
         facts.put(Topic.PAYMENT, "Your payment status is " + c.paymentStatus() + ".");
+        facts.put(Topic.AMOUNT, c.paymentStatus().equals("PAID")
+                ? "You paid " + c.total().toPlainString() + " for this order."
+                : "The order total is " + c.total().toPlainString() + " and payment status is " + c.paymentStatus() + ".");
         facts.put(Topic.RESTAURANT, "Your restaurant is " + c.restaurant() + ".");
-        facts.put(Topic.ITEMS, "Your order contains " + c.items().stream()
-                .map(i -> i.quantity() + " × " + i.name()).collect(java.util.stream.Collectors.joining(", "))
-                + ". The total is " + c.total().toPlainString() + ".");
+        String items = c.items().stream().map(i -> i.quantity() + " × " + i.name()).collect(Collectors.joining(", "));
+        int count = c.items().stream().mapToInt(Item::quantity).sum();
+        facts.put(Topic.COUNT, "You ordered " + count + " items.");
+        facts.put(Topic.ITEMS, "Your order contains " + items + ".");
         facts.put(Topic.RIDER, !c.riderAssigned() ? "A rider has not been assigned yet."
                 : c.locationUpdatedAt() == null ? "A rider is assigned, but their location is unavailable."
                 : "A rider is assigned. Their latest location was received at " + c.locationUpdatedAt() + ".");
         facts.put(Topic.ETA, c.estimatedDeliveryAt() == null ? "An exact delivery ETA is not available."
                 : "The estimated delivery time is " + c.estimatedDeliveryAt() + ".");
+        var assessment = new DeliveryDelayClassifier().assess(c);
+        facts.put(Topic.DELAY, assessment.evidence() + " The cause of any delay is unconfirmed.");
         facts.put(Topic.CANCELLATION, c.status().equals("PLACED")
                 ? "You can request cancellation while the order is PLACED using the order status API."
                 : "Customer cancellation is available only while the order is PLACED.");
         facts.put(Topic.CREATED, "Your order was created at " + c.createdAt() + ".");
+        facts.put(Topic.SUMMARY, "Your most recent order was " + items + " from " + c.restaurant()
+                + ", totaling " + c.total().toPlainString() + ". Status: " + c.status()
+                + "; payment: " + c.paymentStatus() + "; created: " + c.createdAt() + "; order ID: " + c.orderId() + ".");
         return facts;
     }
 
-    // Accept only complete, distinct backend fact sentences, even if the model ignores instructions.
     private boolean isGrounded(String answer, Map<Topic, String> facts) {
         if (answer == null || answer.isBlank()) return false;
         String remaining = answer;

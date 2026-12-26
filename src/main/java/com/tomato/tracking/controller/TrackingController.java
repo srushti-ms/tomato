@@ -30,6 +30,11 @@ public class TrackingController {
         this.trackingStreamService = trackingStreamService;
     }
 
+    @io.swagger.v3.oas.annotations.Operation(summary="Stream order tracking",
+            description="Streams tracking events. Supply Last-Event-ID to resume from a journal event.")
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode="200", description="Tracking event stream",
+            content=@io.swagger.v3.oas.annotations.media.Content(mediaType="text/event-stream",
+                    schema=@io.swagger.v3.oas.annotations.media.Schema(type="string")))
     @GetMapping(
             value = "/{orderId}/track",
             produces = MediaType.TEXT_EVENT_STREAM_VALUE

@@ -1,0 +1,11 @@
+sequenceDiagram
+  participant C as Client
+  participant S as Tracking stream
+  participant P as PostgreSQL journal
+  C->>S: Connect with optional cursor
+  S->>P: Read snapshot or replay
+  S-->>C: SSE frames
+  loop While connected
+    S->>P: Read committed events
+    S-->>C: New frames or heartbeat
+  end

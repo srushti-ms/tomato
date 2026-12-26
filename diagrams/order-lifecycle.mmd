@@ -1,0 +1,11 @@
+stateDiagram-v2
+  [*] --> PLACED
+  PLACED --> ACCEPTED: paid
+  PLACED --> CANCELLED
+  ACCEPTED --> READY
+  ACCEPTED --> CANCELLED
+  READY --> PICKED_UP: assigned rider
+  READY --> CANCELLED
+  PICKED_UP --> DELIVERED
+  DELIVERED --> [*]
+  CANCELLED --> [*]

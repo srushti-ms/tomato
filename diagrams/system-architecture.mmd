@@ -1,0 +1,10 @@
+flowchart LR
+  Client[HTTP clients] --> API[Spring Boot controllers]
+  API --> Services[Domain services]
+  Services --> PG[(PostgreSQL + PostGIS)]
+  Services --> Redis[(Redis GEO and Streams)]
+  Worker[Scheduled dispatch worker] --> PG
+  Worker --> Redis
+  API --> SSE[Tracking stream]
+  SSE --> PG
+  Services --> AI[Groq or Gemini]

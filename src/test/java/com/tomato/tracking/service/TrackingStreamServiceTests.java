@@ -31,4 +31,42 @@ class TrackingStreamServiceTests {
             verify(emitter, atLeast(1)).send(any(SseEmitter.SseEventBuilder.class));
         } finally { stream.shutdown(); }
     }
+
+    @Test void heartbeatIsSentAndDisconnectStopsPolling() throws Exception {
+        UUID order=UUID.randomUUID(), cursor=UUID.randomUUID();
+        var replay=mock(TrackingReplayService.class);
+        when(replay.initial(order,null)).thenReturn(List.of(new TrackingFrame(cursor,"TRACKING_SNAPSHOT","snapshot")));
+        var heartbeat=new CountDownLatch(1);
+        var stream=new TrackingStreamService(replay);
+        try(var construction=mockConstruction(SseEmitter.class,(emitter,context) ->
+                doAnswer(inv -> {
+                    var builder=(SseEmitter.SseEventBuilder)inv.getArgument(0);
+                    if(builder.build().stream().anyMatch(part -> part.getData().toString().contains("heartbeat")))
+                        heartbeat.countDown();
+                    return null;
+                }).when(emitter).send(any(SseEmitter.SseEventBuilder.class)))) {
+            stream.open(order,null);
+            var emitter=construction.constructed().getFirst();
+            assertThat(heartbeat.await(20,TimeUnit.SECONDS)).isTrue();
+            var callback=ArgumentCaptor.forClass(Runnable.class);
+            verify(emitter).onCompletion(callback.capture());
+            callback.getValue().run();
+            clearInvocations(replay);
+            Thread.sleep(1300);
+            verifyNoInteractions(replay);
+        } finally { stream.shutdown(); }
+    }
+
+    @Test void reconnectUsesProvidedCursor() throws Exception {
+        UUID order=UUID.randomUUID(), cursor=UUID.randomUUID(), next=UUID.randomUUID();
+        var replay=mock(TrackingReplayService.class);
+        when(replay.initial(order,cursor.toString())).thenReturn(
+                List.of(new TrackingFrame(next,"RIDER_ASSIGNED","rider")));
+        var stream=new TrackingStreamService(replay);
+        try(var construction=mockConstruction(SseEmitter.class)) {
+            stream.open(order,cursor.toString());
+            verify(replay).initial(order,cursor.toString());
+            verify(construction.constructed().getFirst()).send(any(SseEmitter.SseEventBuilder.class));
+        } finally { stream.shutdown(); }
+    }
 }

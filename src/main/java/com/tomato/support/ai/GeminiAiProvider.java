@@ -46,6 +46,10 @@ public class GeminiAiProvider implements AiProvider {
 
     @Override
     public String answer(String message, OrderContext context, Map<Topic, String> facts) {
+        return ProviderRetry.call(() -> request(message, context, facts));
+    }
+
+    private String request(String message, OrderContext context, Map<Topic, String> facts) {
         boolean keyConfigured = key != null && !key.isBlank();
         if (!keyConfigured || model == null || !model.matches("[A-Za-z0-9._-]+")
                 || baseUrl == null || baseUrl.isBlank()) {
@@ -58,9 +62,7 @@ public class GeminiAiProvider implements AiProvider {
         long started = System.nanoTime();
         log.info("Gemini request model={} url={} keyConfigured={}", safeModel(model), diagnosticUrl, keyConfigured);
         try {
-            String input = mapper.writeValueAsString(context == null
-                    ? Map.of("message", message, "facts", facts)
-                    : Map.of("message", message, "order", context, "facts", facts));
+            String input = mapper.writeValueAsString(Map.of("message", message, "facts", facts));
             var schema = Map.of("type", "OBJECT", "properties", Map.of("answer", Map.of("type", "STRING")),
                     "required", List.of("answer"));
             var body = Map.of("systemInstruction", Map.of("parts", List.of(Map.of("text", INSTRUCTION))),
@@ -93,6 +95,8 @@ public class GeminiAiProvider implements AiProvider {
                     rootClass(e), elapsed(started));
             if (status == 429) throw new SupportProviderException(HttpStatus.TOO_MANY_REQUESTS,
                     "Support is busy. Please try again later.");
+            if (status == 502 || status == 503 || status == 504)
+                throw new SupportProviderException(HttpStatus.SERVICE_UNAVAILABLE, "AI support is currently unavailable.", true);
             throw unavailable();
         } catch (ResourceAccessException e) {
             log.warn("Gemini transport failure exception={} rootCause={} elapsedMs={}",

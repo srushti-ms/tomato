@@ -1,0 +1,15 @@
+sequenceDiagram
+  participant O as Order service
+  participant P as PostgreSQL
+  participant W as Publisher
+  participant R as Redis stream
+  participant D as Dispatch worker
+  O->>P: Commit READY and job
+  W->>P: Lock due jobs
+  W->>R: Publish order ID
+  W->>P: Mark queued
+  D->>R: Read or claim message
+  D->>P: Lock order and job
+  D->>R: Query nearby riders
+  D->>P: Create offer or schedule retry
+  D->>R: Acknowledge after processing

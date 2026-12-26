@@ -129,6 +129,22 @@ class OrderManagementIT {
         menus.deactivate(restaurant.userId(),item.id());
         expect(() -> orders.place(customer,one(),null),HttpStatus.BAD_REQUEST);
     }
+    @Test void invalidOrdersDoNotConsumeIdempotencyKeys() {
+        String key="retry-"+UUID.randomUUID();
+        expect(() -> orders.place(customer,request(),key),HttpStatus.BAD_REQUEST);
+        expect(() -> orders.place(customer,request(new LineRequest(item.id(),0)),key),HttpStatus.BAD_REQUEST);
+        expect(() -> orders.place(customer,request(new LineRequest(item.id(),-1)),key),HttpStatus.BAD_REQUEST);
+        expect(() -> orders.place(customer,request(new LineRequest(item.id(),101)),key),HttpStatus.BAD_REQUEST);
+        expect(() -> orders.place(customer,request(new LineRequest(item.id(),1),
+                new LineRequest(item.id(),1)),key),HttpStatus.BAD_REQUEST);
+        expect(() -> orders.place(customer,request(new LineRequest(UUID.randomUUID(),1)),key),HttpStatus.BAD_REQUEST);
+        assertThat(orders.history(customer,0,10).totalElements()).isZero();
+        var retried=orders.place(customer,one(),key);
+        assertThat(orders.place(customer,one(),key).id()).isEqualTo(retried.id());
+        var separate=orders.place(customer,one(),key+"-new");
+        assertThat(separate.id()).isNotEqualTo(retried.id());
+        assertThat(orders.history(customer,0,10).totalElements()).isEqualTo(2);
+    }
     @Test void concurrentRetriesAndPayloadMismatch() throws Exception {
         int workers=8;
         var gate=new CountDownLatch(1);

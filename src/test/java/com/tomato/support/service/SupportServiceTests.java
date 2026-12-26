@@ -39,9 +39,55 @@ class SupportServiceTests {
         when(orders.get(customer, id)).thenReturn(order);
         when(tracking.initial(id, null)).thenReturn(List.of(new TrackingFrame(null, "TRACKING_SNAPSHOT", snapshot)));
         when(ai.answer(anyString(), any(), any())).thenAnswer(inv -> { var facts = (java.util.Map<Topic,String>) inv.getArgument(2); return facts.get(Topic.STATUS) + " " + facts.get(Topic.PAYMENT) + " " + facts.get(Topic.RIDER) + " " + facts.get(Topic.ETA); });
-        var answer = service.chat(customer, new ChatRequest("Where is my order?", id));
-        assertThat(answer.answer()).contains("READY", "PAID", "not been assigned", "ETA is not available");
-        verify(ai).answer(eq("Where is my order?"), argThat(c -> !c.riderAssigned() && c.estimatedDeliveryAt() == null), anyMap());
+        var answer = service.chat(customer, new ChatRequest("Where is my order and what are its status, payment, rider and ETA?", id));
+        assertThat(answer.answer()).contains("ready for pickup", "PAID", "not been assigned", "ETA is not available");
+        verify(ai).answer(eq("Where is my order and what are its status, payment, rider and ETA?"), argThat(c -> !c.riderAssigned() && c.estimatedDeliveryAt() == null), anyMap());
+    }
+
+    @Test void previousOrderUsesLatestHistoryEvenWhenAnotherIdIsSupplied() {
+        var latest = new OrderResponse(id, customer.userId(), UUID.randomUUID(), OrderStatus.DELIVERED,
+                new BigDecimal("180.00"), List.of(new com.tomato.order.dto.OrderDtos.LineResponse(
+                        UUID.randomUUID(), "Veg Biryani", new BigDecimal("180.00"), 1)),
+                List.of(), Instant.EPOCH, OrderPaymentStatus.PAID);
+        when(orders.history(customer, 0, 1)).thenReturn(new com.tomato.order.dto.OrderDtos.PageResponse<>(
+                List.of(latest), 0, 1, 1, 1));
+        when(orders.get(customer, id)).thenReturn(latest);
+        var snapshot = new TrackingSnapshot(id, OrderStatus.DELIVERED,
+                new TrackingSnapshot.Restaurant(UUID.randomUUID(), "Test restaurant", null, null), null, null, null);
+        when(tracking.initial(id, null)).thenReturn(List.of(new TrackingFrame(null, "TRACKING_SNAPSHOT", snapshot)));
+        when(ai.answer(anyString(), any(), anyMap())).thenAnswer(inv ->
+                ((java.util.Map<Topic, String>) inv.getArgument(2)).get(Topic.SUMMARY));
+        var response = service.chat(customer, new ChatRequest("What was my previous order?", UUID.randomUUID()));
+        assertThat(response.orderId()).isEqualTo(id);
+        assertThat(response.answer()).contains("Veg Biryani", "180.00", "DELIVERED", "PAID");
+        verify(orders).get(customer, id);
+    }
+
+    @Test void previousOrderWithoutHistoryIsClear() {
+        when(orders.history(customer, 0, 1)).thenReturn(new com.tomato.order.dto.OrderDtos.PageResponse<>(
+                List.of(), 0, 1, 0, 0));
+        assertThat(service.chat(customer, new ChatRequest("Show me my last order", null)).answer())
+                .contains("no previous orders");
+        verifyNoInteractions(ai, tracking);
+    }
+
+    @Test void unrelatedQuestionsDoNotLoadAnOrder() {
+        assertThat(service.chat(customer, new ChatRequest("What is the weather in Paris?", id)).answer())
+                .contains("food delivery");
+        verifyNoInteractions(orders, tracking, ai);
+    }
+
+    @Test void simpleStatusQuestionExcludesOtherFacts() {
+        var order = new OrderResponse(id, customer.userId(), UUID.randomUUID(), OrderStatus.DELIVERED,
+                new BigDecimal("5.00"), List.of(), List.of(), Instant.EPOCH, OrderPaymentStatus.PAID);
+        var snapshot = new TrackingSnapshot(id, OrderStatus.DELIVERED,
+                new TrackingSnapshot.Restaurant(UUID.randomUUID(), "Test restaurant", null, null), null, null, null);
+        when(orders.get(customer, id)).thenReturn(order);
+        when(tracking.initial(id, null)).thenReturn(List.of(new TrackingFrame(null, "TRACKING_SNAPSHOT", snapshot)));
+        when(ai.answer(anyString(), any(), anyMap())).thenAnswer(inv ->
+                ((java.util.Map<Topic, String>) inv.getArgument(2)).get(Topic.STATUS));
+        assertThat(service.chat(customer, new ChatRequest("Is my order delivered?", id)).answer()).contains("delivered successfully");
+        verify(ai).answer(anyString(), any(), argThat(m -> m.keySet().equals(java.util.Set.of(Topic.STATUS))));
     }
 
     @Test void requiresOrderIdForOrderQuestions() {
@@ -73,7 +119,7 @@ class SupportServiceTests {
 
     @Test void propagatesForbiddenOrderAccess() {
         when(orders.get(customer, id)).thenThrow(ApiException.forbidden("Forbidden"));
-        assertThatThrownBy(() -> service.chat(customer, new ChatRequest("Where is my order?", id)))
+        assertThatThrownBy(() -> service.chat(customer, new ChatRequest("Where is my order and what are its status, payment, rider and ETA?", id)))
                 .isInstanceOf(ApiException.class);
         verifyNoInteractions(ai, tracking);
     }

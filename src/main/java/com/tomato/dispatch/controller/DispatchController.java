@@ -1,7 +1,6 @@
 package com.tomato.dispatch.controller;
 
 
-
 import com.tomato.dispatch.service.*;
 import com.tomato.dispatch.dto.*;
 import com.tomato.auth.security.TomatoPrincipal;
@@ -21,9 +20,13 @@ import org.springframework.web.bind.annotation.*;
 public class DispatchController {
     private final DispatchService dispatch;
     public DispatchController(DispatchService dispatch) { this.dispatch=dispatch; }
+
+    public record Offer(UUID offer_id, UUID order_id) {}
+    public record Offers(List<Offer> offers) {}
     @GetMapping @Operation(summary="List your rider offers", description="Use the rider profile ID from /api/riders/me.")
-    public ApiResponse<List<RiderOfferResponse>> offers(@AuthenticationPrincipal TomatoPrincipal p,@PathVariable UUID id) {
-        return ApiResponse.success(dispatch.offers(p,id));
+    public Offers offers(@AuthenticationPrincipal TomatoPrincipal p,@PathVariable UUID id) {
+        return new Offers(dispatch.offers(p,id).stream().filter(o -> o.status().equals("PENDING"))
+                .map(o -> new Offer(o.id(),o.orderId())).toList());
     }
     @PostMapping("/{offerId}/accept") @Operation(summary="Accept an active offer")
     public ApiResponse<RiderOfferResponse> accept(@AuthenticationPrincipal TomatoPrincipal p,@PathVariable UUID id,@PathVariable UUID offerId) {

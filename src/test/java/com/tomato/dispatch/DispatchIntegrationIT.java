@@ -54,7 +54,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest
+@SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
 @Testcontainers
 class DispatchIntegrationIT {
@@ -93,6 +93,9 @@ class DispatchIntegrationIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired StringRedisTemplate redisTemplate;
     @Autowired MockMvc mvc;
+    @org.springframework.boot.test.web.server.LocalServerPort int port;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.tomato.support.ai.AiProvider supportAi;
     TomatoPrincipal register(Role role,Double lat,Double lon) {
         var result=auth.register(new RegisterRequest(UUID.randomUUID()+"@example.invalid","SecurePass123!",role.name(),
             null,lat,lon,"Restaurant",null));
@@ -100,7 +103,7 @@ class DispatchIntegrationIT {
     }
     record Fixture(double lat,TomatoPrincipal customer,TomatoPrincipal restaurant,UUID restaurantId,UUID itemId) {}
     Fixture fixture() {
-        double lat=-65+AREA.getAndIncrement()*15;
+        double lat=-72+AREA.getAndIncrement()*8;
         var customer=register(Role.CUSTOMER,null,null);
         var restaurant=register(Role.RESTAURANT,lat,20.0);
         var item=menus.create(restaurant.userId(),new ItemRequest("Dosa","Description",new BigDecimal("5.00"),null,true,"Breakfast"));
@@ -137,16 +140,17 @@ class DispatchIntegrationIT {
         UUID id=ready(f);
         tick();
         var first=offer(near,id);
-        assertThat(Duration.between(first.createdAt(),first.expiresAt())).isEqualTo(Duration.ofMinutes(15));
+        assertThat(Duration.between(first.createdAt(),first.expiresAt())).isEqualTo(Duration.ofSeconds(30));
         String token=jwt.generate(users.findById(near.principal().userId()).orElseThrow());
         mvc.perform(get("/api/riders/"+near.id()+"/offers").header("Authorization","Bearer "+token))
-            .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].id").value(first.id().toString()));
+            .andExpect(status().isOk()).andExpect(jsonPath("$.offers[0].offer_id").value(first.id().toString()))
+            .andExpect(jsonPath("$.offers[0].order_id").value(id.toString())).andExpect(jsonPath("$.data").doesNotExist());
         assertThatThrownBy(() -> dispatch.respond(second.principal(),second.id(),first.id(),true)).isInstanceOf(ApiException.class);
         dispatch.respond(near.principal(),near.id(),first.id(),false);
         conflict(() -> dispatch.respond(near.principal(),near.id(),first.id(),true));
         tick();
         var next=offer(second,id);
-        jdbc.update("update rider_offers set created_at=statement_timestamp()-interval '901 seconds', expires_at=statement_timestamp()-interval '1 second' where id=?",next.id());
+        jdbc.update("update rider_offers set created_at=statement_timestamp()-interval '31 seconds', expires_at=statement_timestamp()-interval '1 second' where id=?",next.id());
         jdbc.update("update dispatch_jobs set next_attempt_at=clock_timestamp()-interval '1 second' where order_id=?",id);
         conflict(() -> dispatch.respond(second.principal(),second.id(),next.id(),true));
         dispatch.expire(id);
@@ -156,6 +160,21 @@ class DispatchIntegrationIT {
         assertThat(dispatch.respond(third.principal(),third.id(),last.id(),true).status()).isEqualTo("ACCEPTED");
         assertThat(jdbc.queryForObject("select assigned_rider_id from orders where id=?",UUID.class,id)).isEqualTo(third.id());
         conflict(() -> dispatch.respond(third.principal(),third.id(),last.id(),true));
+    }
+    @Test void publicationFailureLeavesDurableJobForRetry() {
+        var f=fixture();
+        UUID id=ready(f);
+        var failing=org.mockito.Mockito.mock(DispatchStream.class);
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataAccessResourceFailureException("test outage"))
+                .when(failing).publish(id);
+        var failedPublisher=new DispatchPublisher(store,failing);
+        assertThatThrownBy(() -> transactions.executeWithoutResult(s -> failedPublisher.publishDue()))
+                .isInstanceOf(org.springframework.dao.DataAccessResourceFailureException.class);
+        assertThat(store.lockJob(id).orElseThrow().state()).isEqualTo("WAITING");
+        publisher.publishDue();
+        assertThat(store.lockJob(id).orElseThrow().state()).isEqualTo("QUEUED");
+        stream.poll(dispatch);
+        assertThat(store.lockJob(id).orElseThrow().state()).isEqualTo("WAITING");
     }
     @Test void durableRetryAndStreamLossRecovery() {
         var f=fixture();
@@ -252,11 +271,11 @@ class DispatchIntegrationIT {
         UUID id=ready(f);
         tick();
         var offer=offer(inside,id);
-        assertThat(Duration.between(offer.createdAt(),offer.expiresAt())).isEqualTo(Duration.ofMinutes(15));
+        assertThat(Duration.between(offer.createdAt(),offer.expiresAt())).isEqualTo(Duration.ofSeconds(30));
         assertThat(store.offers(outside.id())).noneMatch(o -> o.orderId().equals(id));
-        assertThat(jdbc.queryForObject("select expires_at = created_at + interval '15 minutes' from rider_offers where id=?",
+        assertThat(jdbc.queryForObject("select expires_at = created_at + interval '30 seconds' from rider_offers where id=?",
             Boolean.class,offer.id())).isTrue();
-        assertThatThrownBy(() -> jdbc.update("update rider_offers set expires_at=created_at+interval '30 seconds' where id=?",offer.id()))
+        assertThatThrownBy(() -> jdbc.update("update rider_offers set expires_at=created_at+interval '31 seconds' where id=?",offer.id()))
             .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
     }
 
@@ -280,6 +299,165 @@ class DispatchIntegrationIT {
         assertThat(offer(rider,id).status()).isEqualTo("PENDING");
     }
 
+    @Test void completeDeliveryAndSupportWorkflow() throws Exception {
+        var f=fixture();
+        var rider=rider(f.lat()+0.001,20.0);
+        var request=new CreateRequest(f.restaurantId(),List.of(new LineRequest(f.itemId(),1)));
+        String key="flow-"+UUID.randomUUID();
+        var placed=orders.place(f.customer(),request,key);
+        assertThat(orders.place(f.customer(),request,key).id()).isEqualTo(placed.id());
+        assertThat(jdbc.queryForObject("select count(*) from idempotency_records where customer_id=? and request_key=?",
+                Integer.class,f.customer().userId(),key)).isEqualTo(1);
+        UUID id=placed.id();
+        payments.initiate(f.customer(),id);
+        payments.process(new WebhookPayload("evt_"+UUID.randomUUID(),"payment.succeeded",new WebhookData(id,500L)));
+        orders.transition(f.restaurant(),id,OrderStatus.ACCEPTED);
+        orders.transition(f.restaurant(),id,OrderStatus.READY);
+        tick();
+        var offer=offer(rider,id);
+        dispatch.respond(rider.principal(),rider.id(),offer.id(),true);
+        riders.updateLocation(rider.principal(),rider.id(),new LocationRequest(f.lat()+0.002,20.0));
+        orders.transition(rider.principal(),id,OrderStatus.PICKED_UP);
+        String token=jwt.generate(users.findById(f.customer().userId()).orElseThrow());
+        try (var client=java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).build()) {
+            var httpRequest=java.net.http.HttpRequest.newBuilder(java.net.URI.create(
+                    "http://localhost:"+port+"/api/orders/"+id+"/track"))
+                    .header("Authorization","Bearer "+token).header("Accept","text/event-stream").GET().build();
+            var response=client.sendAsync(httpRequest,java.net.http.HttpResponse.BodyHandlers.ofInputStream())
+                    .get(15,TimeUnit.SECONDS);
+            assertThat(response.statusCode()).isEqualTo(200);
+            try (var body=response.body()) {
+                orders.transition(rider.principal(),id,OrderStatus.DELIVERED);
+                var streamed=CompletableFuture.supplyAsync(() -> {
+                    try {
+                        var reader=new java.io.BufferedReader(new java.io.InputStreamReader(body,java.nio.charset.StandardCharsets.UTF_8));
+                        var received=new StringBuilder();
+                        String line;
+                        while((line=reader.readLine())!=null) {
+                            received.append(line).append('\n');
+                            if(line.contains("DELIVERED")) break;
+
+                        }
+                        return received.toString();
+                    } catch(java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+                }).get(15,TimeUnit.SECONDS);
+                assertThat(streamed).contains("TRACKING_SNAPSHOT", "ORDER_STATUS_UPDATED", "DELIVERED");
+            }
+        }
+        assertThat(orders.get(f.customer(),id).status()).isEqualTo(OrderStatus.DELIVERED);
+        org.mockito.Mockito.when(supportAi.answer(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.anyMap())).thenAnswer(inv -> {
+            java.util.Map<com.tomato.support.ai.AiProvider.Topic,String> facts=inv.getArgument(2);
+            return facts.values().iterator().next();
+        });
+        mvc.perform(post("/api/support/chat").header("Authorization","Bearer "+token)
+                .contentType("application/json").content("{\"message\":\"What is my order status?\",\"orderId\":\""+id+"\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.answer").value(org.hamcrest.Matchers.containsString("delivered successfully")));
+        mvc.perform(post("/api/support/ask").header("Authorization","Bearer "+token)
+                .contentType("application/json").content("{\"message\":\"What is my order status?\",\"orderId\":\""+id+"\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.answer").value(org.hamcrest.Matchers.containsString("delivered successfully")));
+        mvc.perform(post("/api/support/ask").header("Authorization","Bearer "+token)
+                .contentType("application/json").content("{\"message\":\"What was my previous order?\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.orderId").value(id.toString()))
+                .andExpect(jsonPath("$.data.answer").value(org.hamcrest.Matchers.containsString(placed.total().toPlainString())));
+    }
+
+    @Autowired @org.springframework.beans.factory.annotation.Qualifier("requestMappingHandlerMapping")
+    org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping mappings;
+    @Autowired com.fasterxml.jackson.databind.ObjectMapper json;
+
+    @Test void generatedOpenApiCoversControllerMappings() throws Exception {
+        var response=mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn();
+        var doc=json.readTree(response.getResponse().getContentAsString());
+        for(var entry:mappings.getHandlerMethods().entrySet()) {
+            for(String path:entry.getKey().getPatternValues()) {
+                if(!path.startsWith("/api/")) continue;
+                for(var method:entry.getKey().getMethodsCondition().getMethods()) {
+                    var operation=doc.path("paths").path(path).path(method.name().toLowerCase(Locale.ROOT));
+                    assertThat(operation.isMissingNode()).as("%s %s",method,path).isFalse();
+                    assertThat(operation.path("responses").has("400")).as("%s %s 400",method,path).isTrue();
+                    assertThat(operation.path("responses").has("500")).as("%s %s 500",method,path).isTrue();
+                }
+            }
+        }
+        assertThat(doc.path("paths").path("/api/orders/{orderId}/track").path("get")
+                .path("responses").path("200").path("content").has("text/event-stream")).isTrue();
+    }
+
+    @Autowired com.tomato.tracking.repository.TrackingEventRepository trackingEvents;
+
+    @Test void reconnectReplaysOnlyEventsAfterCursor() throws Exception {
+        var f=fixture();
+        var order=orders.place(f.customer(),new CreateRequest(f.restaurantId(),List.of(new LineRequest(f.itemId(),1))),null);
+        UUID cursor=trackingEvents.latest(order.id()).orElseThrow().id();
+        payments.initiate(f.customer(),order.id());
+        payments.process(new WebhookPayload("evt_"+UUID.randomUUID(),"payment.succeeded",new WebhookData(order.id(),500L)));
+        orders.transition(f.restaurant(),order.id(),OrderStatus.ACCEPTED);
+        UUID next=trackingEvents.after(order.id(),cursor,100).getFirst().id();
+        String token=jwt.generate(users.findById(f.customer().userId()).orElseThrow());
+        try(var client=java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).build()) {
+            var request=java.net.http.HttpRequest.newBuilder(java.net.URI.create(
+                    "http://localhost:"+port+"/api/orders/"+order.id()+"/track"))
+                    .header("Authorization","Bearer "+token).header("Last-Event-ID",cursor.toString())
+                    .header("Accept","text/event-stream").GET().build();
+            var response=client.sendAsync(request,java.net.http.HttpResponse.BodyHandlers.ofInputStream()).get(15,TimeUnit.SECONDS);
+            assertThat(response.statusCode()).isEqualTo(200);
+            try(var body=response.body()) {
+                var received=CompletableFuture.supplyAsync(() -> {
+                    try {
+                        var reader=new java.io.BufferedReader(new java.io.InputStreamReader(body,java.nio.charset.StandardCharsets.UTF_8));
+                        var result=new StringBuilder();
+                        String line;
+                        while((line=reader.readLine())!=null) {
+                            result.append(line).append('\n');
+                            if(line.contains(next.toString())) break;
+                        }
+                        return result.toString();
+                    } catch(java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+                }).get(15,TimeUnit.SECONDS);
+                assertThat(received).contains(next.toString()).doesNotContain(cursor.toString(),"TRACKING_SNAPSHOT");
+            }
+        }
+    }
+    @Test void deliveredTrackingStreamEndsCleanly() throws Exception {
+        var f=fixture();
+        var rider=rider(f.lat()+0.001,20.0);
+        UUID id=ready(f);
+        tick();
+        dispatch.respond(rider.principal(),rider.id(),offer(rider,id).id(),true);
+        orders.transition(rider.principal(),id,OrderStatus.PICKED_UP);
+        String token=jwt.generate(users.findById(f.customer().userId()).orElseThrow());
+        try(var client=java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).build()) {
+            var request=java.net.http.HttpRequest.newBuilder(java.net.URI.create(
+                    "http://localhost:"+port+"/api/orders/"+id+"/track"))
+                    .header("Authorization","Bearer "+token).header("Accept","text/event-stream").GET().build();
+            var response=client.sendAsync(request,java.net.http.HttpResponse.BodyHandlers.ofInputStream())
+                    .get(15,TimeUnit.SECONDS);
+            try(var body=response.body()) {
+                orders.transition(rider.principal(),id,OrderStatus.DELIVERED);
+                var content=CompletableFuture.supplyAsync(() -> {
+                    try { return new String(body.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8); }
+                    catch(java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+                }).get(15,TimeUnit.SECONDS);
+                assertThat(content).contains("TRACKING_SNAPSHOT","DELIVERED");
+            }
+        }
+    }
+    @Test void cancelledTrackingStreamEndsCleanly() throws Exception {
+        var f=fixture();
+        var order=orders.place(f.customer(),new CreateRequest(f.restaurantId(),List.of(new LineRequest(f.itemId(),1))),null);
+        orders.transition(f.customer(),order.id(),OrderStatus.CANCELLED);
+        String token=jwt.generate(users.findById(f.customer().userId()).orElseThrow());
+        try(var client=java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).build()) {
+            var request=java.net.http.HttpRequest.newBuilder(java.net.URI.create(
+                    "http://localhost:"+port+"/api/orders/"+order.id()+"/track"))
+                    .header("Authorization","Bearer "+token).header("Accept","text/event-stream").GET().build();
+            var response=client.sendAsync(request,java.net.http.HttpResponse.BodyHandlers.ofString())
+                    .get(15,TimeUnit.SECONDS);
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.body()).contains("TRACKING_SNAPSHOT","CANCELLED");
+        }
+    }
     @Test void unpaidOrdersAreNotQueued() {
         var f=fixture();
         var order=orders.place(f.customer(),new CreateRequest(f.restaurantId(),List.of(new LineRequest(f.itemId(),1))),null);
@@ -288,4 +466,4 @@ class DispatchIntegrationIT {
             rider(f.lat()+0.001,20.0).id(),order.id())).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
     }
 }
-
+

@@ -1,0 +1,9 @@
+flowchart TD
+  A[Pending offer] --> B{Response before expiry}
+  B -->|Accept| C[Lock order and rider]
+  C --> D{Still eligible and capacity available}
+  D -->|Yes| E[Commit assignment]
+  D -->|No| F[Reject request]
+  B -->|Reject| G[Schedule next attempt]
+  B -->|Timeout| H[Mark expired]
+  H --> G

@@ -21,7 +21,7 @@ public class SupportController {
     private final SupportService support;
     public SupportController(SupportService support) { this.support = support; }
 
-    @PostMapping("/chat")
+    @PostMapping({"/ask"})
     @PreAuthorize("hasRole('CUSTOMER')")
     public ApiResponse<ChatResponse> chat(@AuthenticationPrincipal TomatoPrincipal principal,
             @Valid @RequestBody ChatRequest request) {

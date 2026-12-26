@@ -49,6 +49,34 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.BAD_REQUEST, "Invalid request body", request, null);
     }
 
+    @ExceptionHandler(org.springframework.web.HttpRequestMethodNotSupportedException.class)
+    ResponseEntity<ErrorResponse> methodNotAllowed(
+            org.springframework.web.HttpRequestMethodNotSupportedException ex, HttpServletRequest request) {
+        var response = error(HttpStatus.METHOD_NOT_ALLOWED, "HTTP method " + ex.getMethod()
+                + " is not supported for this endpoint.", request, null);
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).headers(ex.getHeaders()).body(response.getBody());
+    }
+
+    @ExceptionHandler(org.springframework.web.HttpMediaTypeNotSupportedException.class)
+    ResponseEntity<ErrorResponse> unsupportedMedia(
+            org.springframework.web.HttpMediaTypeNotSupportedException ex, HttpServletRequest request) {
+        var response = error(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported request content type", request, null);
+        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE).headers(ex.getHeaders()).body(response.getBody());
+    }
+
+    @ExceptionHandler({org.springframework.dao.DataIntegrityViolationException.class,
+            org.springframework.dao.OptimisticLockingFailureException.class})
+    ResponseEntity<ErrorResponse> conflict(RuntimeException ex, HttpServletRequest request) {
+        log.warn("Request conflict exception={}", ex.getClass().getName());
+        return error(HttpStatus.CONFLICT, "The requested operation conflicts with the current state", request, null);
+    }
+
+    @ExceptionHandler({org.springframework.data.redis.RedisConnectionFailureException.class,
+            org.springframework.data.redis.RedisSystemException.class, org.springframework.dao.QueryTimeoutException.class})
+    ResponseEntity<ErrorResponse> unavailable(RuntimeException ex, HttpServletRequest request) {
+        log.warn("Request dependency unavailable exception={}", ex.getClass().getName());
+        return error(HttpStatus.SERVICE_UNAVAILABLE, "A required service is temporarily unavailable", request, null);
+    }
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ErrorResponse> apiError(ApiException ex, HttpServletRequest request) {
         return error(ex.status(), ex.getMessage(), request, null);

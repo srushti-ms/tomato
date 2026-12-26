@@ -42,10 +42,15 @@ public class PaymentService {
                     .orElseThrow(() -> ApiException.conflict("Payment is unavailable"));
             return response(pending, orderId);
         }
-        if (order.getPaymentStatus() != OrderPaymentStatus.UNPAID)
+        // UNPAID starts the first attempt; FAILED starts a retry. The pending row plus the
+        // partial unique index keep exactly one active attempt per order, and the failed
+        // attempt row is retained as history.
+        if (order.getPaymentStatus() != OrderPaymentStatus.UNPAID
+                && order.getPaymentStatus() != OrderPaymentStatus.FAILED)
             throw ApiException.conflict("Payment attempt has already completed");
         var payment=payments.saveAndFlush(new Payment(order, amountMinor(order)));
-        order.markPaymentPending();
+        if (order.getPaymentStatus() == OrderPaymentStatus.UNPAID) order.markPaymentPending();
+        else order.markPaymentRetry();
         return response(payment, orderId);
     }
 

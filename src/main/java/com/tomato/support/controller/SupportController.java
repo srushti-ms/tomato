@@ -21,7 +21,9 @@ public class SupportController {
     private final SupportService support;
     public SupportController(SupportService support) { this.support = support; }
 
-    @PostMapping({"/ask"})
+    // "/chat" is the public endpoint shipped with the support feature; "/ask" is the
+    // alias introduced later. Both remain available to existing clients.
+    @PostMapping({"/chat", "/ask"})
     @PreAuthorize("hasRole('CUSTOMER')")
     public ApiResponse<ChatResponse> chat(@AuthenticationPrincipal TomatoPrincipal principal,
             @Valid @RequestBody ChatRequest request) {

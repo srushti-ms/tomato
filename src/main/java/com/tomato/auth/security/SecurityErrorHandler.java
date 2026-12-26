@@ -30,6 +30,9 @@ public class SecurityErrorHandler implements AuthenticationEntryPoint, AccessDen
         write(req,res,403,"Forbidden");
     }
     private void write(HttpServletRequest req, HttpServletResponse res, int status, String message) throws IOException {
+        // A committed response (for example an in-flight SSE stream) cannot carry the
+        // error status or body; writing into it would corrupt or abort that response.
+        if (res.isCommitted()) return;
         res.setStatus(status); res.setContentType(MediaType.APPLICATION_JSON_VALUE);
         mapper.writeValue(res.getOutputStream(), new ErrorResponse(false,message,Instant.now(),req.getRequestURI(),null));
     }

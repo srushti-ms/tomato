@@ -59,6 +59,33 @@ class PaymentServiceTests {
         verify(payments,times(1)).saveAndFlush(any());
     }
 
+    @Test void failedAttemptsCanBeRetriedWhileTheirHistoryIsPreserved() {
+        var first=service.initiate(customer,orderId);
+        var failed=new Payment(order,500);
+        order.markPaymentFailed();
+        when(payments.findByOrder_IdAndStatus(orderId,PaymentStatus.PENDING)).thenReturn(Optional.empty());
+        var retry=service.initiate(customer,orderId);
+        assertThat(retry.status()).isEqualTo(PaymentStatus.PENDING);
+        assertThat(retry.reference()).isNotEqualTo(first.reference());
+        assertThat(order.getPaymentStatus()).isEqualTo(OrderPaymentStatus.PENDING);
+        assertThat(failed.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        verify(payments,times(2)).saveAndFlush(any());
+        // A paid order never allows another attempt, and neither does a non-PLACED order.
+        order.markPaymentPaid();
+        assertThatThrownBy(() -> service.initiate(customer,orderId))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    @Test void nonPlacedOrdersCannotStartOrRetryPayments() {
+        var placedOrder=order;
+        org.mockito.Mockito.when(placedOrder.getStatus()).thenReturn(OrderStatus.CANCELLED);
+        assertThatThrownBy(() -> service.initiate(customer,orderId))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        verify(payments,never()).saveAndFlush(any());
+    }
+
     @Test void failedEventCompletesPayment() {
         var payment=new Payment(order,500);
         order.markPaymentPending();

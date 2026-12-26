@@ -69,6 +69,10 @@ public class FoodOrder extends OrderRecord {
         if (paymentStatus != OrderPaymentStatus.PENDING) throw new IllegalStateException("Invalid payment transition");
         paymentStatus=OrderPaymentStatus.FAILED;
     }
+    public void markPaymentRetry() {
+        if (paymentStatus != OrderPaymentStatus.FAILED) throw new IllegalStateException("Only a failed payment can be retried");
+        paymentStatus=OrderPaymentStatus.PENDING;
+    }
     public BigDecimal getTotal() { return total; }
     public List<OrderItem> getItems() { return items; }
     public List<OrderStatusHistory> getHistory() { return history; }

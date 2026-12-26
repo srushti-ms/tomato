@@ -24,7 +24,13 @@ import org.springframework.web.server.ResponseStatusException;
 public class WebhookSignatureVerifier {
     private static final Pattern HEADER=Pattern.compile("t=([0-9]{1,12}),v1=([0-9a-fA-F]{64})");
     private final String secret;
-    public WebhookSignatureVerifier(@Value("${tomato.payment.webhook-secret:}") String secret) { this.secret=secret; }
+    private final long freshnessSeconds;
+    public WebhookSignatureVerifier(@Value("${tomato.payment.webhook-secret:}") String secret,
+            @Value("${tomato.payment.webhook-freshness-seconds:300}") long freshnessSeconds) {
+        this.secret=secret;
+        this.freshnessSeconds=freshnessSeconds;
+        if (freshnessSeconds <= 0) throw new IllegalArgumentException("Webhook freshness window must be positive");
+    }
 
     public void verify(String header, byte[] body) {
         if (secret == null || secret.isBlank())
@@ -39,6 +45,12 @@ public class WebhookSignatureVerifier {
         } catch (java.security.GeneralSecurityException e) {
             throw new IllegalStateException("Webhook signature verification unavailable");
         }
+        // Freshness is checked only after the MAC, so unauthenticated callers learn nothing
+        // beyond an unspecific rejection. Both replayed timestamps and far-future ones are
+        // refused with the same response as any other invalid signature.
+        long timestamp=Long.parseLong(match.group(1));
+        long drift=Math.abs(java.time.Instant.now().getEpochSecond()-timestamp);
+        if (drift > freshnessSeconds) throw invalid();
     }
     private ApiException invalid() { return ApiException.unauthorized("Invalid webhook signature"); }
 }

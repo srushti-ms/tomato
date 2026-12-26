@@ -44,7 +44,22 @@ management:
 springdoc:
   swagger-ui:
     path: /docs
+app:
+  evaluator:
+    enabled: ${EVALUATION_API_ENABLED:false}
 tomato:
+  http:
+    body-limits:
+      /api/auth/register: ${HTTP_BODY_LIMIT_REGISTER:4096}
+      /api/auth/login: ${HTTP_BODY_LIMIT_LOGIN:2048}
+      /api/payments/webhook: ${HTTP_BODY_LIMIT_WEBHOOK:65536}
+      /api/eval/actors: ${HTTP_BODY_LIMIT_EVAL:4096}
+    rate-limits:
+      /api/auth/register: ${RATE_LIMIT_REGISTER:20}
+      /api/auth/login: ${RATE_LIMIT_LOGIN:20}
+      /api/payments/webhook: ${RATE_LIMIT_WEBHOOK:600}
+      /api/eval/actors: ${RATE_LIMIT_EVAL:60}
+    rate-window-ms: ${RATE_LIMIT_WINDOW_MS:60000}
   dispatch:
     radius-km: ${DISPATCH_RADIUS_KM:25}
     poll-ms: ${DISPATCH_POLL_MS:1000}
@@ -53,6 +68,7 @@ tomato:
     stale-check-ms: ${RIDER_STALE_CHECK_MS:10000}
   payment:
     webhook-secret: ${PAYMENT_WEBHOOK_SECRET:}
+    webhook-freshness-seconds: ${PAYMENT_WEBHOOK_FRESHNESS_SECONDS:300}
   jwt:
     secret: ${JWT_SECRET:}
     expiration: ${JWT_EXPIRATION:1h}

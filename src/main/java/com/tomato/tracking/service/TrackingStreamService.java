@@ -31,20 +31,22 @@ public class TrackingStreamService {
         var emitter = new SseEmitter(TimeUnit.MINUTES.toMillis(5));
         var closed = new AtomicBoolean();
         var task = new AtomicReference<ScheduledFuture<?>>();
+        // Runs at most once: completion, timeout, error and the poll worker can all
+        // observe termination concurrently, and none of them may send afterwards.
         Runnable cleanup = () -> {
-            closed.set(true);
+            if (!closed.compareAndSet(false, true)) return;
             var future = task.get();
             if (future != null) future.cancel(false);
         };
         emitter.onCompletion(cleanup);
-        emitter.onTimeout(() -> { cleanup.run(); emitter.complete(); });
+        emitter.onTimeout(() -> { cleanup.run(); complete(emitter); });
         emitter.onError(error -> cleanup.run());
         var cursor = new AtomicReference<UUID>();
         try {
             if (initial.isEmpty() && lastEventId != null) cursor.set(UUID.fromString(lastEventId));
             if (initial.isEmpty() && replay.isTerminalAtCursor(orderId, cursor.get())) {
                 cleanup.run();
-                emitter.complete();
+                complete(emitter);
                 return emitter;
             }
             for (var frame : initial) {
@@ -52,13 +54,13 @@ public class TrackingStreamService {
                 cursor.set(frame.id());
                 if (terminal(frame)) {
                     cleanup.run();
-                    emitter.complete();
+                    complete(emitter);
                     return emitter;
                 }
             }
         } catch (IOException | RuntimeException e) {
             cleanup.run();
-            emitter.completeWithError(e);
+            fail(emitter, e);
             return emitter;
         }
         var heartbeat = new AtomicReference<>(System.nanoTime());
@@ -66,22 +68,30 @@ public class TrackingStreamService {
             if (closed.get()) return;
             try {
                 for (var frame : replay.replay(orderId, cursor.get())) {
+                    if (closed.get()) return;
                     send(emitter, frame);
                     cursor.set(frame.id());
                     if (terminal(frame)) {
                         cleanup.run();
-                        emitter.complete();
+                        complete(emitter);
                         return;
                     }
                 }
+                if (closed.get()) return;
                 long now = System.nanoTime();
                 if (now - heartbeat.get() >= TimeUnit.SECONDS.toNanos(15)) {
                     emitter.send(SseEmitter.event().comment("heartbeat"));
                     heartbeat.set(now);
                 }
-            } catch (IOException | RuntimeException e) {
+            } catch (IOException client) {
+                // The subscriber connection is gone; terminate the stream.
                 cleanup.run();
-                emitter.completeWithError(e);
+                fail(emitter, client);
+            } catch (RuntimeException backend) {
+                // A replay backend failure must not dispatch an error completion for a
+                // request that may already be gone (for example at shutdown). Stop
+                // polling; the emitter timeout still closes the response.
+                cleanup.run();
             }
         }, 1, 1, TimeUnit.SECONDS);
         task.set(future);
@@ -93,6 +103,16 @@ public class TrackingStreamService {
         var event = SseEmitter.event().name(frame.event()).data(frame.data());
         if (frame.id() != null) event.id(frame.id().toString());
         emitter.send(event);
+    }
+
+    // SseEmitter rejects completion of an emitter that a timeout, an error callback or a
+    // rival worker task has already terminated; that late attempt is not a failure.
+    private void complete(SseEmitter emitter) {
+        try { emitter.complete(); } catch (IllegalStateException alreadyTerminated) { /* idempotent */ }
+    }
+
+    private void fail(SseEmitter emitter, Exception error) {
+        try { emitter.completeWithError(error); } catch (IllegalStateException alreadyTerminated) { /* idempotent */ }
     }
 
     private boolean terminal(TrackingFrame frame) {

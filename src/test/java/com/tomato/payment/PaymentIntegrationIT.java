@@ -87,12 +87,13 @@ class PaymentIntegrationIT {
     void expect(Runnable action,HttpStatus status) {
         assertThatThrownBy(action::run).isInstanceOfSatisfying(ApiException.class,e -> assertThat(e.status()).isEqualTo(status));
     }
-    String sign(byte[] body) throws Exception {
+    String sign(byte[] body,long timestamp) throws Exception {
         var mac=Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(SECRET.getBytes(StandardCharsets.UTF_8),"HmacSHA256"));
-        mac.update("1234567890.".getBytes(StandardCharsets.UTF_8));
-        return "t=1234567890,v1="+HexFormat.of().formatHex(mac.doFinal(body));
+        mac.update((timestamp+".").getBytes(StandardCharsets.UTF_8));
+        return "t="+timestamp+",v1="+HexFormat.of().formatHex(mac.doFinal(body));
     }
+    String sign(byte[] body) throws Exception { return sign(body,java.time.Instant.now().getEpochSecond()); }
     @Test void initiationAndSuccessThroughHttp() throws Exception {
         String token=jwt.generate(users.findById(customer.userId()).orElseThrow());
         mvc.perform(post("/api/orders/"+orderId+"/payment").header("Authorization","Bearer "+token))
@@ -107,13 +108,88 @@ class PaymentIntegrationIT {
         assertThat(orders.transition(restaurant,orderId,OrderStatus.ACCEPTED).status()).isEqualTo(OrderStatus.ACCEPTED);
         expect(() -> payments.initiate(customer,orderId),HttpStatus.CONFLICT);
     }
-    @Test void failureAndAcceptanceGate() {
+    @Test void failureAllowsRetryThatPreservesAttemptHistoryAndThenSucceeds() {
         expect(() -> orders.transition(restaurant,orderId,OrderStatus.ACCEPTED),HttpStatus.CONFLICT);
-        payments.initiate(customer,orderId);
+        var failedAttempt=payments.initiate(customer,orderId);
         assertThat(payments.process(event("evt_fail","payment.failed",500)).paymentStatus()).isEqualTo(OrderPaymentStatus.FAILED);
         expect(() -> orders.transition(restaurant,orderId,OrderStatus.ACCEPTED),HttpStatus.CONFLICT);
-        assertThat(jdbc.queryForObject("select status from payments where order_id=?",String.class,orderId)).isEqualTo("FAILED");
+        assertThat(jdbc.queryForList("select status from payments where order_id=? order by created_at",String.class,orderId))
+                .containsExactly("FAILED");
+
+        // A failed attempt can be retried with a fresh pending attempt and a new reference.
+        var retry=payments.initiate(customer,orderId);
+        assertThat(retry.status()).isEqualTo(PaymentStatus.PENDING);
+        assertThat(retry.reference()).isNotEqualTo(failedAttempt.reference());
+        assertThat(payments.initiate(customer,orderId).reference()).isEqualTo(retry.reference());
+        assertThat(orders.get(customer,orderId).paymentStatus()).isEqualTo(OrderPaymentStatus.PENDING);
+        assertThat(jdbc.queryForList("select status from payments where order_id=? order by created_at",String.class,orderId))
+                .containsExactly("FAILED","PENDING");
+
+        // The retried attempt completes and the history of both attempts is retained.
+        assertThat(payments.process(event("evt_retry_success","payment.succeeded",500)).paymentStatus())
+                .isEqualTo(OrderPaymentStatus.PAID);
+        assertThat(jdbc.queryForList("select status from payments where order_id=? order by created_at",String.class,orderId))
+                .containsExactly("FAILED","SUCCEEDED");
+        assertThat(jdbc.queryForObject("select count(distinct provider_reference) from payments where order_id=?",
+                Integer.class,orderId)).isEqualTo(2);
+        assertThat(orders.transition(restaurant,orderId,OrderStatus.ACCEPTED).status()).isEqualTo(OrderStatus.ACCEPTED);
         expect(() -> payments.initiate(customer,orderId),HttpStatus.CONFLICT);
+    }
+    @Test void retriesAreRejectedForIneligibleOrders() {
+        orders.transition(customer,orderId,OrderStatus.CANCELLED);
+        expect(() -> payments.initiate(customer,orderId),HttpStatus.CONFLICT);
+        assertThat(jdbc.queryForObject("select count(*) from payments where order_id=?",Integer.class,orderId)).isZero();
+    }
+    @Test void staleAndFutureTimestampsAreRejectedOverHttpWhileFreshOnesApply() throws Exception {
+        payments.initiate(customer,orderId);
+        byte[] body=("{\"id\":\"evt_fresh\",\"type\":\"payment.succeeded\",\"data\":{\"order_id\":\""
+                +orderId+"\",\"amount\":500}}").getBytes(StandardCharsets.UTF_8);
+        mvc.perform(post("/api/payments/webhook").contentType("application/json")
+                .header("X-Signature",sign(body,1234567890)).content(body))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.message").value("Invalid webhook signature"));
+        mvc.perform(post("/api/payments/webhook").contentType("application/json")
+                .header("X-Signature",sign(body,java.time.Instant.now().getEpochSecond()+3600)).content(body))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.message").value("Invalid webhook signature"));
+        assertThat(orders.get(customer,orderId).paymentStatus()).isEqualTo(OrderPaymentStatus.PENDING);
+        mvc.perform(post("/api/payments/webhook").contentType("application/json")
+                .header("X-Signature",sign(body)).content(body))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.paymentStatus").value("PAID"));
+    }
+    @Test void retryAfterFailureOverHttpPreservesHistoryAndIgnoresLateEvents() throws Exception {
+        var first=payments.initiate(customer,orderId);
+        byte[] failure=("{\"id\":\"evt_http_fail\",\"type\":\"payment.failed\",\"data\":{\"order_id\":\""
+                +orderId+"\",\"amount\":500}}").getBytes(StandardCharsets.UTF_8);
+        mvc.perform(post("/api/payments/webhook").contentType("application/json")
+                .header("X-Signature",sign(failure)).content(failure))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.paymentStatus").value("FAILED"));
+        String token=jwt.generate(users.findById(customer.userId()).orElseThrow());
+        var retry=mvc.perform(post("/api/orders/"+orderId+"/payment").header("Authorization","Bearer "+token))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.status").value("PENDING"))
+            .andReturn().getResponse().getContentAsString();
+        String retryReference=new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(retry).path("data").path("reference").asText();
+        assertThat(retryReference).isNotBlank().isNotEqualTo(first.reference());
+        assertThat(jdbc.queryForList("select status from payments where order_id=? order by created_at",String.class,orderId))
+                .containsExactly("FAILED","PENDING");
+        byte[] success=("{\"id\":\"evt_http_success\",\"type\":\"payment.succeeded\",\"data\":{\"order_id\":\""
+                +orderId+"\",\"amount\":500}}").getBytes(StandardCharsets.UTF_8);
+        mvc.perform(post("/api/payments/webhook").contentType("application/json")
+                .header("X-Signature",sign(success)).content(success))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.paymentStatus").value("PAID"));
+        assertThat(jdbc.queryForList("select status from payments where order_id=? order by created_at",String.class,orderId))
+                .containsExactly("FAILED","SUCCEEDED");
+        mvc.perform(post("/api/orders/"+orderId+"/payment").header("Authorization","Bearer "+token))
+            .andExpect(status().isConflict());
+        // A late event for the older failed attempt cannot downgrade the paid order.
+        assertThat(payments.process(event("evt_http_late","payment.failed",500)).paymentStatus())
+                .isEqualTo(OrderPaymentStatus.PAID);
+        assertThat(payments.process(event("evt_http_late","payment.failed",500)).duplicate()).isTrue();
     }
     @Test void rejectsBadSignaturesAndAmounts() throws Exception {
         byte[] body=("{\"id\":\"evt_bad\",\"type\":\"payment.succeeded\",\"data\":{\"order_id\":\""+orderId+"\",\"amount\":500}}").getBytes(StandardCharsets.UTF_8);

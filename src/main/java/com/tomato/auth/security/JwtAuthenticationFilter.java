@@ -20,6 +20,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtService jwt;
     private final SecurityErrorHandler errors;
     public JwtAuthenticationFilter(JwtService jwt, SecurityErrorHandler errors) { this.jwt=jwt; this.errors=errors; }
+    // SSE responses are finished by a servlet ASYNC dispatch that re-enters the security
+    // chain. OncePerRequestFilter skips async dispatches by default, which left that
+    // dispatch unauthenticated and denied. Re-authenticate it with the same bearer token
+    // so the already authorized stream can complete its response.
+    @Override protected boolean shouldNotFilterAsyncDispatch() { return false; }
     protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
         throws ServletException, IOException {
         String header=req.getHeader("Authorization");

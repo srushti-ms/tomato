@@ -18,4 +18,8 @@ Check payment status and the stored webhook event outcome when a payment does no
 
 ## Tracking
 
-A client can reconnect using its last event ID. Unknown cursors receive a snapshot. The terminal-state HTTP regression is unresolved. Refer to [tracking](TRACKING.md) for the observed behavior.
+A client can reconnect using its last event ID. Unknown cursors receive a snapshot. Terminal states end the stream cleanly: the terminal event is delivered before the emitter completes and the chunked response closes normally. Refer to [tracking](TRACKING.md) for journal and resume details.
+
+## Request hardening
+
+Anonymous POST endpoints carry explicit body-size caps and Redis-backed rate limits. Oversized bodies return 413 and throttled requests return 429, both in the standard error envelope; a 429 also carries a Retry-After header. Registration and evaluator actor creation fail closed (503 envelope) while Redis is unavailable; login and the payment webhook fail open during such an outage. Thresholds are configurable through `HTTP_BODY_LIMIT_*`, `RATE_LIMIT_*` and `RATE_LIMIT_WINDOW_MS`; the counter window defaults to sixty seconds and is shared across all application instances because the counter lives in Redis.

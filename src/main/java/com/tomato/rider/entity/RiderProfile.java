@@ -34,5 +34,9 @@ public class RiderProfile {
     }
     public void recordLocation(Instant now) { lastLocationAt=now; }
     public int getCapacity() { return capacity; }
+    public void setCapacity(int capacity) {
+        if (capacity <= 0) throw new IllegalArgumentException("Capacity must be positive");
+        this.capacity = capacity;
+    }
     public boolean isAvailable() { return available; }
 }

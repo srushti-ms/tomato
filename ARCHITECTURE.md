@@ -24,4 +24,4 @@ Order transitions enqueue dispatch work in the database transaction. A scheduled
 
 Tracking readers poll the committed journal and send SSE frames. The AI service selects order facts before calling a configured provider. Provider availability is independent of order persistence.
 
-See the [system diagram](../diagrams/system-architecture.mmd), [dispatch guide](DISPATCH.md) and [tracking guide](TRACKING.md).
+See the [system diagram](diagrams/system-architecture.mmd), [dispatch guide](docs/DISPATCH.md) and [tracking guide](docs/TRACKING.md).

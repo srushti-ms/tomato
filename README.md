@@ -71,7 +71,7 @@ The integration suite requires Docker. The last command runs a separate disposab
 
 | Guide | Contents |
 |---|---|
-| [Architecture](docs/ARCHITECTURE.md) | Modules, boundaries and data flow |
+| [Architecture](ARCHITECTURE.md) | Modules, boundaries and data flow |
 | [API](docs/API.md) | Endpoints and request examples |
 | [Database](docs/DATABASE.md) | Tables, relationships and migrations |
 | [Dispatch](docs/DISPATCH.md) | Offers, assignment and recovery |

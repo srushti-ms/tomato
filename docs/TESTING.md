@@ -4,7 +4,7 @@ Run the unit and MVC suite with `mvn clean test`. Run the complete integration s
 
 Tests cover order snapshots and idempotency, mock payment processing, dispatch assignment and concurrency, Redis recovery, journal ordering and rollback, SSE replay and heartbeat, and mocked AI providers.
 
-The two HTTP terminal-state regression tests remain active and currently fail. See [tracking](TRACKING.md). Consult the latest Maven reports for the exact counts from your run.
+The two HTTP terminal-state regression tests failed in the recorded run and remain outstanding. See [tracking](TRACKING.md). Consult the latest Maven reports for the exact counts from your run.
 
 ## Workload simulation
 

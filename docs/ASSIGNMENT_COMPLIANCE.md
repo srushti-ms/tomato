@@ -1,44 +1,36 @@
 # Assignment compliance
 
-G1 and G2 refer to the workload and simulator respectively. The matrix separates recorded local test evidence from Render observations. A successful startup does not verify individual business workflows in production.
+This matrix records implementation status separately from verification. G1 and G2 refer to the workload and simulator respectively. Local automated evidence is scoped to the tests or simulations recorded in [Testing](TESTING.md). Render startup evidence is listed separately.
 
 ## Status legend
 
-- **IMPLEMENTED AND VERIFIED** — implementation has supporting recorded local test evidence for the stated scope.
-- **IMPLEMENTED BUT NOT VERIFIED** — code exists, but the specified verification is outstanding.
-- **PARTIAL** — some requirements have evidence and others remain open.
-- **NOT IMPLEMENTED** — no implementation was found.
-- **DEPLOYED — STARTUP VERIFIED** — deployment startup or public HTTP availability is evidenced. This status applies only to deployment.
-
-**Render evidence** marked “Not exercised” means no live workflow test was performed for that requirement. OpenAPI presence establishes documentation visibility only.
+- **IMPLEMENTED** — Application logic exists. Outstanding checks are listed separately.
+- **IMPLEMENTED AND TESTED** — Implementation has supporting automated test or simulation evidence for the stated scope.
+- **DEPLOYED — LIVE** — The application started on Render and its public health and documentation endpoints responded.
 
 ## Requirement matrix
 
-| Requirement | Status | Local evidence and remaining work | Render evidence |
+| Requirement | Status | Implementation evidence | Verification / remaining checks |
 |---|---|---|---|
-| M1 roles and login | PARTIAL | AuthController and auth tests exist. Independent authorization verification remains outstanding. | Not exercised |
-| M2 order lifecycle | IMPLEMENTED AND VERIFIED | Recorded OrderManagementIT and dispatch workflow tests cover transitions and idempotency. | Not exercised |
-| M3 rider location | IMPLEMENTED AND VERIFIED | Recorded RiderTrackingIT covers location behavior. Clients must send five-second pings. | Not exercised |
-| M4 dispatch | IMPLEMENTED AND VERIFIED | Recorded DispatchIntegrationIT, V9 migration test and isolated workloads cover 30-second offers and assignment. | Worker execution reported in Render logs; assignment not exercised |
-| M5 tracking | PARTIAL | Journal, replay and heartbeat tests passed in the recorded run. Both terminal-state HTTP regressions failed. | Not exercised |
-| M6 payments | PARTIAL | Recorded PaymentIntegrationIT covers payment business flow. Independent signature verification remains outstanding. | Not exercised |
-| M7 support | IMPLEMENTED BUT NOT VERIFIED | Both support routes and delay-stage classification exist. Recorded provider tests used mocks; live provider integration remains unverified. | Not exercised |
-| G1 workload | IMPLEMENTED AND VERIFIED | Recorded 100-rider, 300-order simulation passed. See measurements below. | Not exercised |
-| G2 simulator | IMPLEMENTED AND VERIFIED | Recorded 100-rider, 200-order simulation passed. See measurements below. | Not exercised |
-| Evaluator actors | IMPLEMENTED BUT NOT VERIFIED | EvaluationController maps POST /api/eval/actors to EvaluationService. The service is disabled by default. EvaluationActorsIT, EvaluationDisabledIT, EvaluationDatabaseFailureIT and EvaluationFailureIT are present; their current run results were not available in this review. | Live OpenAPI lists the POST route. Enablement and actor creation were not tested |
-| Rider offers | IMPLEMENTED AND VERIFIED | Recorded DispatchIntegrationIT checks top-level offers with offer_id and order_id. | Not exercised |
-| Order and rider routes | IMPLEMENTED AND VERIFIED | Recorded OrderManagementIT, RiderTrackingIT and DispatchIntegrationIT. | Not exercised |
-| Webhook contract | PARTIAL | PaymentDtos and PaymentController implement the payload. Independent signature verification remains outstanding. | Not exercised |
-| OpenAPI | PARTIAL | Recorded generated paths and methods checks passed. Per-operation authorization and examples still need independent review. | Swagger HTTP 200; OpenAPI includes evaluator POST |
-| Deployment | DEPLOYED — STARTUP VERIFIED | Dockerfile builds a Java 21 application image. Container build alone does not verify tests. | Render deployment reported successful on 26 December 2026. Logs report Spring Boot, Tomcat, DispatcherServlet and dispatch worker startup/processing. Public health returned 200 with UP and Swagger returned 200 on 26 December 2026. |
+| M1 — Roles and login | IMPLEMENTED | AuthController provides registration and login with JWT and role-based access. | Auth tests exist. Independent authorization verification remains outstanding. |
+| M2 — Order lifecycle | IMPLEMENTED AND TESTED | OrderService and OrderStatus support creation, validated transitions and idempotency. | Recorded OrderManagementIT and dispatch workflow tests cover lifecycle behavior. |
+| M3 — Rider location | IMPLEMENTED AND TESTED | RiderService and RiderGeoStore support location updates and geospatial lookup. | Recorded RiderTrackingIT covers location behavior. Clients must send five-second pings. |
+| M4 — Dispatch | IMPLEMENTED AND TESTED | Dispatch worker selects eligible riders, checks capacity, creates expiring offers and handles assignment. | Recorded DispatchIntegrationIT, migration test and isolated workloads cover dispatch. Worker activity was reported on Render; live assignment was not tested. |
+| M5 — Live tracking | IMPLEMENTED | PostgreSQL event journal, SSE streaming, replay and heartbeat are implemented. | Recorded journal and stream tests provide coverage. Both terminal-state HTTP regressions remain failing in the recorded run. Live SSE was not tested. |
+| M6 — Payments | IMPLEMENTED | PaymentService, payment initiation and webhook handling implement the mock payment lifecycle. | Recorded PaymentIntegrationIT covers business flow. Independent signature verification remains outstanding; live payment flow was not tested. |
+| M7 — AI customer support | IMPLEMENTED | /api/support/chat and /api/support/ask support delay-stage classification and configurable Groq or Gemini providers. | Provider tests use mocked HTTP responses. Live provider responses remain unverified. |
+| G1 — Dispatch workload | IMPLEMENTED AND TESTED | DispatchLoadSimulation supports the 100-rider, 300-order workload. | Recorded isolated simulation passed. Measurements follow below. |
+| G2 — Workload simulator | IMPLEMENTED AND TESTED | The configurable simulator supports both 100-rider, 200-order and 300-order variants. | Both recorded isolated variants passed. These were not Render HTTP benchmarks. |
+| Evaluator actors | IMPLEMENTED | EvaluationController and EvaluationService implement POST /api/eval/actors. The feature is disabled by default. | EvaluationActorsIT, EvaluationDisabledIT, EvaluationDatabaseFailureIT and EvaluationFailureIT exist. Current execution results and live enablement were not established in this review. |
+| Rider offers | IMPLEMENTED AND TESTED | DispatchController lists offers with offer_id and order_id and supports acceptance and rejection. | Recorded DispatchIntegrationIT covers offer handling. |
+| Order and rider routes | IMPLEMENTED AND TESTED | OrderController and RiderController provide order creation, retrieval, status updates, rider availability and location routes. | Recorded OrderManagementIT, RiderTrackingIT and DispatchIntegrationIT cover these workflows. |
+| Webhook contract | IMPLEMENTED | PaymentController and payment DTOs handle the webhook payload. | Independent signature verification remains outstanding. |
+| OpenAPI documentation | IMPLEMENTED | Generated OpenAPI documents controller paths, methods and schemas; Swagger UI is available. | Recorded path and method checks passed. Per-operation authorization and examples still need independent review. |
+| Deployment | DEPLOYED — LIVE | Dockerfile builds and runs the Java 21 application on Render. | Deployment reported successful on 26 December 2026. Public health and Swagger returned HTTP 200; health reported UP. Startup does not establish end-to-end workflow success. |
 
-## Evaluator route and flag
+## Evaluator contract
 
-The prior matrix incorrectly described the route as absent. EvaluationController maps POST /api/eval/actors, and EvaluationService implements actor creation. The request uses riders, restaurants, customers, near and rider_capacity. The controller wraps the actor lists in the standard success/message/data response envelope. The earlier assignment example showed top-level lists, so evaluators expecting that exact shape need to account for the envelope. Actor IDs are user IDs.
-
-The service reads app.evaluator.enabled. application.yml maps EVALUATION_API_ENABLED to that setting with a false default. The service rejects requests when disabled; a valid request to a disabled instance returns 404. Request validation can reject malformed input before the service runs.
-
-The live OpenAPI document lists the route. Documentation visibility does not establish that the flag is enabled or that actor creation works on Render. No actor-creation request was sent to production during this review. Independent authorization verification remains outstanding.
+The controller returns actor lists inside the standard success/message/data envelope. The earlier assignment example showed top-level lists. Actor IDs are user IDs. EVALUATION_API_ENABLED defaults to false. The live OpenAPI document lists the route, which does not establish that actor creation is enabled or working on Render.
 
 ## Recorded workload evidence
 
@@ -55,23 +47,24 @@ The live OpenAPI document lists the route. Documentation visibility does not est
 | Pending messages | 0 | 0 |
 | Worker errors | 0 | 0 |
 
-These are recorded isolated PostgreSQL/Redis service-level simulations, not Render HTTP throughput measurements. See [TESTING.md](TESTING.md).
+These are recorded isolated PostgreSQL/Redis service-level simulations. Results apply to the recorded runs and hardware. See [Testing](TESTING.md).
 
-## Deployment evidence
+## Live deployment evidence
 
-- Production: [Tomato Live](https://tomato-live-backend-yiib.onrender.com)
-- Swagger: [Tomato Live Swagger UI](https://tomato-live-backend-yiib.onrender.com/docs)
-- Reported deployment date: 26 December 2026
-- Public checks on 26 December 2026: /actuator/health returned HTTP 200 and status UP, /docs returned HTTP 200, and /v3/api-docs included POST /api/eval/actors.
-- The startup log evidence was supplied by the project operator. Public HTTP checks do not establish successful payment, tracking, AI or actor creation workflows.
+- [Production base URL](https://tomato-live-backend-yiib.onrender.com)
+- [Swagger UI](https://tomato-live-backend-yiib.onrender.com/docs)
+- [OpenAPI JSON](https://tomato-live-backend-yiib.onrender.com/v3/api-docs)
+- [Health endpoint](https://tomato-live-backend-yiib.onrender.com/actuator/health)
 
-## Outstanding work
+The operator reported successful Docker deployment, Spring Boot and Tomcat startup, DispatcherServlet initialization and dispatch worker activity on 26 December 2026. Public checks recorded HTTP 200 for health and Swagger, health status UP, and the evaluator POST route in OpenAPI. These checks do not verify live payment, SSE, rider assignment, AI responses or actor creation.
+
+## Outstanding checks and fixes
 
 1. Obtain independent M1 authorization and M6 payment-signature verification.
-2. Resolve both M5 terminal-state HTTP regressions and rerun the complete integration suite.
-3. Verify M7 with the configured live provider in an approved test environment.
+2. Resolve both M5 terminal-state HTTP regressions and rerun the integration suite.
+3. Verify M7 against the configured live provider in an approved test environment.
 4. Complete the OpenAPI authorization and examples review.
-5. Verify evaluator behavior in a dedicated evaluation environment; confirm its deployed flag and response contract there.
-6. Perform an approved end-to-end smoke test on a test deployment before claiming production workflow verification.
+5. Verify evaluator enablement and response contract in a dedicated evaluation environment.
+6. Run an approved end-to-end smoke test before claiming production workflow verification.
 
-See [API](API.md), [testing](TESTING.md) and [deployment](DEPLOYMENT.md).
+See [API](API.md), [Testing](TESTING.md) and [Deployment](DEPLOYMENT.md).

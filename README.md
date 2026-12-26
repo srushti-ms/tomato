@@ -47,6 +47,20 @@ mvn spring-boot:run
 
 The example loaders assume simple NAME=value entries. Use your IDE's environment configuration for values needing special quoting. Visit [/docs](http://localhost:8080/docs), [/v3/api-docs](http://localhost:8080/v3/api-docs) or [/actuator/health](http://localhost:8080/actuator/health) on the configured port.
 
+## Admin login for testing
+
+Admin accounts are configured through `ADMIN_EMAIL` and `ADMIN_PASSWORD` when the application starts. Use `POST /api/auth/login` with the provisioned admin account.
+
+Example request body
+
+```json
+{
+  "email": "admin@gmail.com",
+  "password": "AdminAccount@12345!"
+}
+```
+
+For evaluation, obtain the test credentials privately from the project owner. Keep real credentials out of the public README.
 ## Repository layout
 
 ```text

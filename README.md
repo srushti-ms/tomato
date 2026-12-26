@@ -81,6 +81,7 @@ The integration suite requires Docker. The last command runs a separate disposab
 | [AI support](docs/AI_SUPPORT.md) | Context selection and providers |
 | [Security review status](docs/SECURITY.md) | Independent review limitations |
 | [Testing](docs/TESTING.md) | Commands and measured workload |
+| [End-to-end testing](docs/END_TO_END_TESTING.md) | Swagger walkthrough for the complete delivery journey |
 | [Deployment](docs/DEPLOYMENT.md) | Startup and rollout |
 | [Operations](docs/OPERATIONS.md) | Troubleshooting |
 | [Environment variables](docs/ENVIRONMENT_VARIABLES.md) | Configuration reference |
@@ -92,4 +93,4 @@ The integration suite requires Docker. The last command runs a separate disposab
 
 ## Known limitations
 
-The evaluator actor-creation endpoint is missing. Terminal SSE connections have two active failing regression tests. Security review and live provider and deployment verification remain outstanding. The workload is a service-level simulation, so its results do not establish HTTP throughput. See the compliance matrix before deployment.
+The evaluator actor-creation endpoint is implemented and disabled by default. Its live enablement and actor creation remain unverified. Terminal SSE connections have two recorded failing regression tests. Independent security review and live provider verification remain outstanding. Render startup, health and Swagger availability were verified on 26 December 2026. The workload is a service-level simulation and does not establish HTTP throughput. See the compliance matrix for evidence and limitations.

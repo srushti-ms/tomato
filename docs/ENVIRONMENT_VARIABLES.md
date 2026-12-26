@@ -8,7 +8,8 @@ The application reads process environment variables. Values below are placeholde
 | DATABASE_USERNAME | Required | Database role |
 | DATABASE_PASSWORD | Required | Database password |
 | REDIS_URL | Required | Redis TCP URL, including TLS scheme where needed |
-| SERVER_PORT | 8080 | HTTP port |
+| PORT | Unset | Hosting platform HTTP port, takes precedence over SERVER_PORT |
+| SERVER_PORT | 8080 | Local HTTP port |
 | JWT_SECRET | Empty | Required application token configuration |
 | JWT_EXPIRATION | 1h | Token lifetime |
 | ADMIN_EMAIL | Empty | Optional initial admin email |
@@ -18,7 +19,7 @@ The application reads process environment variables. Values below are placeholde
 | DISPATCH_POLL_MS | 1000 | Worker polling interval |
 | DISPATCH_WORKER_ENABLED | true | Enable scheduled dispatch |
 | RIDER_STALE_CHECK_MS | 10000 | Stale rider check interval |
-| EVALUATION_API_ENABLED | false | Reserved evaluation setting, no actor endpoint currently |
+| EVALUATION_API_ENABLED | false | Enable evaluator actor creation in a dedicated evaluation environment |
 | AI_PROVIDER | gemini | Select gemini or groq |
 | GEMINI_API_KEY | Empty | Gemini provider key |
 | GEMINI_MODEL | gemini-3.8-flash | Configured Gemini model |

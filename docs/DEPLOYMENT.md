@@ -12,4 +12,6 @@ Use the hosting platform's HTTPS and secret management facilities. Keep applicat
 
 Rollback must account for the database schema already applied. Flyway migrations are forward-only here. Do not run clean against a deployed database. Confirm application compatibility with V9 before rolling back an application binary.
 
-Deployment has not been performed in this run. The terminal SSE regression and evaluator actor hook remain blockers for full assignment readiness.
+Render deployment was reported successful on 26 December 2026. Public checks returned HTTP 200 for /actuator/health (UP) and /docs, and the live OpenAPI document listed POST /api/eval/actors. This verifies startup and documentation availability. Business workflows and evaluator enablement were not exercised on Render. The terminal SSE regressions and independent verification items remain open. See [assignment compliance](ASSIGNMENT_COMPLIANCE.md).
+
+Render supplies PORT, which takes precedence over SERVER_PORT. The [live Swagger UI](https://tomato-live-backend-yiib.onrender.com/docs) is available for manual evaluation.

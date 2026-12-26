@@ -19,4 +19,4 @@ The 100-rider, 300-order run in this environment passed. Submission took 119,678
 
 The 200-order variant also passed with 100 riders. Submission took 119,501 ms, 200 orders were assigned, p95 dispatch latency was 1,313 ms, peak sampled active orders was 1, and all duplicate, unfinished, pending and worker-error counts were zero.
 
-Latest full suite had 90 passing unit/MVC tests and 48 passing integration tests with 2 active SSE errors and 0 skipped. The migration test verified preservation of historical offers and enforcement of the new duration.
+The previously recorded full suite had 90 passing unit/MVC tests and 48 passing integration tests with 2 active SSE errors and 0 skipped. The migration test verified preservation of historical offers and enforcement of the new duration. Evaluator integration tests are present; no current execution report was available during the December 2026 documentation review. Run both suites to establish current results.

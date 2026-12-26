@@ -11,7 +11,7 @@ This guide walks through a restaurant, customer, payment, rider and tracking jou
 
 These URLs are the deployment addresses supplied for testing. This guide has not verified their current availability. Use a test deployment or obtain permission before creating accounts, orders or payments on a shared deployment. There is no general cleanup endpoint for the complete journey.
 
-Open Swagger UI in a browser. Expand an operation, select **Try it out**, enter path and query parameters and the JSON body, then select **Execute**. Read the HTTP status and response body. Save the values listed in each step before moving on.
+You can manually test the complete end-to-end flow using [Tomato Live Swagger UI](https://tomato-live-backend-yiib.onrender.com/docs).
 
 For authenticated calls, use **Authorize** in Swagger and enter the token returned by login or the evaluator. Switch the authorized account when a step changes roles. Keep separate tabs or a private local record of each account's token. Never put real tokens in screenshots or shared reports. If the UI does not retain authorization, re-enter it before executing the next operation.
 
